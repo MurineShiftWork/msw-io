@@ -79,18 +79,21 @@ def _attach_msw_version(data: dict, is_legacy: bool) -> None:
 
 
 def _check_completeness(data: dict, is_legacy: bool) -> bool:
+    """Whether a session has the files its run must leave.
+
+    A native session needs its task and process settings. The trial table is not
+    required: a task that runs no trials (e.g. flush_valves, a short sign-off or
+    simulate run) writes none and is still complete, with 0 trials.
+    """
     # Transformed legacy-MATLAB datasets are jsonl + manifest only: completeness
     # is "trial data present", not the full native settings set.
     source = (data.get("metadata") or {}).get("source", "")
     if isinstance(source, str) and source.startswith("legacy_matlab"):
         return data.get("df") is not None
-    required = ["df", "settings.task"]
+    required = ["settings.task"]
     if not is_legacy:
         required.append("settings.process")
-    for k in required:
-        if k not in data:
-            return False
-    return data.get("df") is not None
+    return all(data.get(k) is not None for k in required)
 
 
 def _read_metadata(session_dir: Path) -> dict | None:

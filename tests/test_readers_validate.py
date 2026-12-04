@@ -133,3 +133,50 @@ def test_cameras_ok_has_no_camera_finding(tmp_path):
     r = validate_session(acq, verbose=False)
     assert r.passed
     assert not r.warnings
+
+
+# --- sessions without trials ---
+
+SETTINGS = {"settings.task": {"x": 1}, "settings.process": {"y": 2}}
+
+
+@pytest.mark.parametrize(
+    ("data", "legacy", "complete"),
+    [
+        ({**SETTINGS, "df": None}, False, True),  # no trials, e.g. flush_valves
+        ({**SETTINGS, "df": "trials"}, False, True),
+        ({"settings.task": {"x": 1}, "df": "trials"}, False, False),  # no process
+        ({"settings.process": {"y": 2}, "df": None}, False, False),  # no task
+        ({"settings.task": None, "settings.process": {"y": 2}}, False, False),
+        ({"settings.task": {"x": 1}, "df": None}, True, True),  # legacy: no process
+        ({"metadata": {"source": "legacy_matlab_x"}, "df": None}, False, False),
+    ],
+)
+def test_completeness_does_not_need_trials(data, legacy, complete):
+    from murineshiftwork.readers.session import _check_completeness
+
+    assert _check_completeness(data, is_legacy=legacy) is complete
+
+
+def _validate_with(monkeypatch, tmp_path, data):
+    from murineshiftwork.readers import validate
+
+    monkeypatch.setattr(validate, "read_session_data", lambda session_dir: data)
+    result = ValidationResult(session_dir=tmp_path)
+    validate._check_msw_completeness(tmp_path, result)
+    return result
+
+
+def test_no_trials_is_complete_and_reported(monkeypatch, tmp_path):
+    data = {**SETTINGS, "df": None, "is_complete_session": True}
+    result = _validate_with(monkeypatch, tmp_path, data)
+    assert not result.issues
+    assert "0 trials (no trial table)" in result.info
+
+
+def test_missing_task_settings_still_fails(monkeypatch, tmp_path):
+    data = {"settings.process": {"y": 2}, "df": None, "is_complete_session": False}
+    result = _validate_with(monkeypatch, tmp_path, data)
+    assert result.issues == [
+        "Incomplete MSW session: missing or null: ['settings.task']"
+    ]

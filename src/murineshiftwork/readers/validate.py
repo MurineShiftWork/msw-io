@@ -69,12 +69,14 @@ def _check_msw_completeness(session_dir: Path, result: ValidationResult) -> dict
     if not sd.get("is_complete_session", False):
         missing = [
             k
-            for k in ("df", "settings.task", "settings.process")
+            for k in ("settings.task", "settings.process")
             if k not in sd or sd[k] is None
         ]
         result._fail(f"Incomplete MSW session: missing or null: {missing}")
     else:
         result._info(f"MSW files complete (version={result.msw_version})")
+    if sd.get("df") is None:
+        result._info("0 trials (no trial table)")
 
     if sd.get("is_legacy_session"):
         result._info("Legacy session format detected")

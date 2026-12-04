@@ -67,14 +67,15 @@ def test_completeness_passes_with_all_keys():
     assert _check_completeness(data, is_legacy=False)
 
 
-def test_completeness_fails_missing_df():
+def test_completeness_passes_without_df():
+    # a task that runs no trials writes no trial table
     data = {"settings.task": {}, "settings.process": {}}
-    assert not _check_completeness(data, is_legacy=False)
+    assert _check_completeness(data, is_legacy=False)
 
 
-def test_completeness_fails_none_df():
+def test_completeness_passes_with_none_df():
     data = {"df": None, "settings.task": {}, "settings.process": {}}
-    assert not _check_completeness(data, is_legacy=False)
+    assert _check_completeness(data, is_legacy=False)
 
 
 def test_completeness_fails_missing_settings_process_nonlegacy():

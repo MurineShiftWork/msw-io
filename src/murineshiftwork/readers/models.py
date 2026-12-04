@@ -32,8 +32,8 @@ class MswSession(BaseModel):
         settings_ephys: Host-session / ephys linking block, if present.
         subprotocols: List of subprotocol dicts from ``session_manifest.yaml``,
             populated for multi-protocol sessions.
-        is_complete: ``True`` when the required artifacts (df, settings.task,
-            settings.process) are all present and non-null.
+        is_complete: ``True`` when settings.task and settings.process are present
+            and non-null; a session with no trials (``df`` None) can be complete.
         is_ephys: ``True`` when an ephys/host-session block is present.
         session_type: Task-type label from the session container name
             (``session_type`` field in ``task.yaml``); empty string for
