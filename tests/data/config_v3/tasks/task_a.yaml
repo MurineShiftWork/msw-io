@@ -1,17 +1,17 @@
 ---
 schema_version: 3
 tasks:
-  sequence:
+  task_a:
     requires: [bpod, box, sound]
     settings:
       sound: {reward: {frequency: -1, duration_s: 0.2, amplitude: 0.15}}
       tasks:
-        sequence:
+        task_a:
           curriculum: {enabled: true}
     modes:
-      rpe_test:
+      mode_x:
         tasks:
-          sequence:
+          task_a:
             trial: {rewards_ul: [0, 0, 0, 0, 3]}
             curriculum: {enabled: false}
             stop: {enabled: false}

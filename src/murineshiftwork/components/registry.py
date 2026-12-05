@@ -39,7 +39,10 @@ from pydantic import BaseModel, model_validator
 
 from murineshiftwork.components.base import KEEP_UNKNOWN, Component
 
-BUILTIN_MODULES: Final[tuple[str, ...]] = ("murineshiftwork.session_model",)
+BUILTIN_MODULES: Final[tuple[str, ...]] = (
+    "murineshiftwork.config.run",
+    "murineshiftwork.session_model",
+)
 """Modules that register models on import; imported on the first lookup.
 
 A module that defines registered models adds itself here, so a reader that only imports

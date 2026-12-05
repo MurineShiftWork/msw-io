@@ -3,13 +3,14 @@ schema_version: 3
 # Linux PC with two head-fixed setups.
 machines:
   machine-b:
+    id: mch-b0000001
     os: linux
     paths: {config_dir: /data/configs, data_dir: /data/sessions}
     services:
       openephys: {url: "http://openephys.example.invalid"}
       logagent:  {url: "http://logagent.example.invalid", token: {secret: logagent_token}}
     devices:
-      bpod-1:     {type: bpod, port_by_path: pci-0000-usb-0:1.1:1.0}
+      bpod-1:     {id: dev-b0000011, type: bpod, port_by_path: pci-0000-usb-0:1.1:1.0}
       stage-1:
         type: stage_tower
         port_by_path: pci-0000-usb-0:1.2:1.0-port0
@@ -19,21 +20,26 @@ machines:
           z: {id: 13, position_min: 235, position_max: 510}
         known_positions: {back: {y: {position_raw: 850}}}
       scale-1:    {type: scale, port_by_path: pci-0000-usb-0:1.4:1.0}
-      speaker-1:  {type: sound, device: speaker_setup_1}
-      cams-1:     {type: cameras, backend: rce, config: device_configs/cameras/setup-1.cameras.yaml}
+      speaker-1:  {type: sound, device: speaker_1}
+      cams-1:     {type: cameras, backend: rce, config: device_configs/cameras/setup-c.cameras.yaml}
       bpod-2:     {type: bpod, port_by_path: pci-0000-usb-0:2.1:1.0}
-      speaker-2:  {type: sound, device: speaker_setup_2}
-      cams-2:     {type: cameras, backend: rce, config: device_configs/cameras/setup-2.cameras.yaml}
+      speaker-2:  {type: sound, device: speaker_2}
+      cams-2:     {type: cameras, backend: rce, config: device_configs/cameras/setup-d.cameras.yaml}
     boxes:
-      hf-1:
-        ports: {1: {water: true}, 3: {water: true}}
+      box-c:
+        id: box-b0000001
+        ports:
+          1: {reward: {modality: liquid, substance: water}}
+          3: {reward: {modality: liquid, substance: water}}
         lick_sensors: {left: Port1In, right: Port3In}
         valves:
-          1: {calibration: {updated: 2025-08-07T10:11:56, points: [[0.01, 0.55], [0.046, 1.425], [0.082, 1.925]]}}
-          3: {calibration: {updated: 2025-08-07T10:11:56, points: [[0.01, 0.675], [0.046, 1.575], [0.082, 2.125]]}}
-      hf-2:
-        ports: {1: {water: true}, 3: {water: true}}
+          1: {calibration: {substance: water, measured_at: 2025-08-07T10:11:56Z, provenance: {source: migrated}, points: [{open_s: 0.01, volume_ul: 0.55}, {open_s: 0.046, volume_ul: 1.425}, {open_s: 0.082, volume_ul: 1.925}]}}
+          3: {calibration: {substance: water, measured_at: 2025-08-07T10:11:56Z, provenance: {source: migrated}, points: [{open_s: 0.01, volume_ul: 0.675}, {open_s: 0.046, volume_ul: 1.575}, {open_s: 0.082, volume_ul: 2.125}]}}
+      box-d:
+        ports:
+          1: {reward: {modality: liquid, substance: water}}
+          3: {reward: {modality: liquid, substance: water}}
         lick_sensors: {left: Port1In, right: Port3In}
         valves:
-          1: {calibration: {updated: 2026-11-10, points: [[0.01, 0.5], [0.082, 1.9]]}}
-          3: {calibration: {updated: 2026-11-10, points: [[0.01, 0.6], [0.082, 2.0]]}}
+          1: {calibration: {substance: water, measured_at: 2026-11-10T00:00:00Z, provenance: {source: migrated}, points: [{open_s: 0.01, volume_ul: 0.5}, {open_s: 0.082, volume_ul: 1.9}]}}
+          3: {calibration: {substance: water, measured_at: 2026-11-10T00:00:00Z, provenance: {source: migrated}, points: [{open_s: 0.01, volume_ul: 0.6}, {open_s: 0.082, volume_ul: 2.0}]}}
