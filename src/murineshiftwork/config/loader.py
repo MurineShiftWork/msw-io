@@ -2,17 +2,25 @@
 
 A config tree is a directory whose files are fragments of one document. They are
 read in a fixed order (``machines/``, ``setups/``, ``tasks/``, ``subjects/``, each
-sorted by name, then the extra files in the order given) and merged by key path,
-the last file winning. Any file may hold any section; the directories only fix the
-order.
+sorted by file name, then the extra files in the order given) and merged by key
+path, the last file winning. Any file may hold any section; the directories only fix
+the order, so one file holding everything and the same content split over many files
+give the same document.
 
-Every fragment must declare ``schema_version: 3`` at the top. A file without it, or
-with another version, is refused before anything is merged, so a tree never mixes
-versions.
+Every file is parsed by the strict YAML loader (:mod:`.strict_yaml`) and must declare
+``schema_version: 3`` at the top. A file without it, or with another version, is
+refused before anything is merged, so a tree never mixes versions. Between files,
+``null`` is a value and the inherit marker ``!inherit`` removes what earlier files
+set (:mod:`.merge`).
+
+The host file (``~/.msw-machine.yaml``) is never loaded here: it holds host facts
+and secret definitions, which the executing host applies when it binds a run. Its
+shape (top-level ``machine``, ``server``, ``secrets`` or ``policy``) is refused as a
+config fragment.
 
 Source labels are paths relative to the config root, prefixed ``<source id>:`` when
 the source has an id, so two checkouts of the same revision in different places give
-the same provenance. A file outside the root is labelled by its name only: its
+the same provenance. A file outside the root is labelled ``extra[<n>]:<name>``: its
 location is a fact of the host, not of the config.
 """
 
@@ -23,14 +31,21 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-import yaml
+from pydantic import ValidationError
 
-from murineshiftwork.config.errors import ConfigError, SchemaVersionError
+from murineshiftwork.config.errors import (
+    ConfigError,
+    ConfigValidationError,
+    SchemaVersionError,
+)
 from murineshiftwork.config.merge import KeyPath, deep_merge, to_jsonable
 from murineshiftwork.config.models import SCHEMA_VERSION, SECTIONS, ConfigDocument
 from murineshiftwork.config.run import RunSource
+from murineshiftwork.config.strict_yaml import load_yaml
 
 FRAGMENT_SUFFIXES = (".yaml", ".yml")
+HOST_FILE_KEYS = frozenset({"machine", "server", "secrets", "policy", "paths"})
+"""Top-level keys of the host file; a fragment carrying one is refused."""
 
 
 @dataclass
@@ -39,9 +54,9 @@ class LoadedConfig:
 
     Attributes:
         document: the validated document.
-        sources: source label (file relative to ``root``) for every leaf of the
-            merged document, by key path; keys are strings (a YAML key ``1`` is
-            ``"1"``) and include the section (``("setups", "a", "machine")``).
+        sources: source label for every leaf of the merged document, by key path;
+            keys are strings (a YAML key ``1`` is ``"1"``) and include the section
+            (``("setups", "a", "machine")``).
         root: config root; referenced files (camera configs) are read relative to
             it. ``None`` for fragments that did not come from a directory.
         source: where the config came from, as given by the caller; revision
@@ -60,21 +75,27 @@ def check_fragment(fragment: Any, label: str) -> dict[str, Any]:
     """Return a fragment's sections after checking its schema version and keys.
 
     Raises:
-        SchemaVersionError: when ``schema_version`` is missing or not 3.
-        ConfigError: when the fragment is not a mapping or has an unknown
-            top-level key.
+        SchemaVersionError: when ``schema_version`` is missing or not the integer 3.
+        ConfigError: when the fragment is not a mapping, looks like a host file, or
+            has an unknown top-level key.
     """
     if fragment is None:
         fragment = {}
     if not isinstance(fragment, Mapping):
         raise ConfigError(f"{label}: a config file must be a mapping")
     version = fragment.get("schema_version")
-    if version != SCHEMA_VERSION:
+    if type(version) is not int or version != SCHEMA_VERSION:
         raise SchemaVersionError(
             f"{label}: schema_version is {version!r}, this loader reads "
             f"{SCHEMA_VERSION} only; migrate the config before loading it"
         )
     body = {k: v for k, v in fragment.items() if k != "schema_version"}
+    host_keys = sorted(str(k) for k in body if k in HOST_FILE_KEYS)
+    if host_keys:
+        raise ConfigError(
+            f"{label}: top-level keys {host_keys} belong to the host file, which "
+            "the executing host applies at bind; it is not a config fragment"
+        )
     unknown = sorted(str(k) for k in body if k not in SECTIONS)
     if unknown:
         raise ConfigError(
@@ -99,15 +120,24 @@ def merge_fragments(
     Raises:
         SchemaVersionError: when any fragment is not schema version 3; nothing is
             merged in that case.
-        ConfigError: for a fragment that is not a mapping or has unknown sections.
-        pydantic.ValidationError: when the merged document does not validate.
+        ConfigError: for a fragment that is not a mapping, has unknown sections,
+            or holds a value with no JSON form.
+        ConfigValidationError: when the merged document does not validate; the
+            message names the file of each offending value.
     """
     checked = [(label, check_fragment(frag, label)) for label, frag in fragments]
     raw: dict[str, Any] = {}
     sources: dict[KeyPath, str] = {}
     for label, body in checked:
-        deep_merge(raw, to_jsonable(body), sources, label)
-    document = ConfigDocument.model_validate(raw)
+        try:
+            data = to_jsonable(body)
+        except (TypeError, ValueError) as exc:
+            raise ConfigError(f"{label}: {exc}") from exc
+        deep_merge(raw, data, sources, label, inherit="drop")
+    try:
+        document = ConfigDocument.model_validate(raw)
+    except ValidationError as exc:
+        raise ConfigValidationError(_describe(exc, sources)) from exc
     return LoadedConfig(
         document=document,
         sources=sources,
@@ -117,29 +147,53 @@ def merge_fragments(
     )
 
 
+def _describe(exc: ValidationError, sources: Mapping[KeyPath, str]) -> str:
+    lines = [f"config does not validate ({exc.error_count()} errors):"]
+    for error in exc.errors():
+        path = tuple(str(p) for p in error["loc"])
+        files = sorted(
+            {label for key, label in sources.items() if key[: len(path)] == path}
+        )
+        while not files and path:
+            path = path[:-1]
+            files = sorted({sources[path]} if path in sources else set())
+        where = ".".join(str(p) for p in error["loc"])
+        lines.append(f"  {where}: {error['msg']} (in {', '.join(files) or '?'})")
+    return "\n".join(lines)
+
+
 def tree_files(root: Path) -> list[Path]:
-    """Return the fragment files of a config tree in load order."""
+    """Return the fragment files of a config tree in load order.
+
+    Within a section directory files are sorted by name, the same on every OS.
+    """
     files: list[Path] = []
     for section in SECTIONS:
         directory = root / section
         if directory.is_dir():
             files += sorted(
-                p
-                for p in directory.iterdir()
-                if p.is_file() and p.suffix in FRAGMENT_SUFFIXES
+                (
+                    p
+                    for p in directory.iterdir()
+                    if p.is_file() and p.suffix.lower() in FRAGMENT_SUFFIXES
+                ),
+                key=lambda p: p.name,
             )
     return files
 
 
-def source_label(path: Path, root: Path, source_id: str | None = None) -> str:
-    """Return the provenance label of a file: relative to ``root``, else its name.
+def source_label(
+    path: Path, root: Path, source_id: str | None = None, index: int = 0
+) -> str:
+    """Return the provenance label of a file.
 
-    The label is prefixed ``<source_id>:`` when a source id is given.
+    The label is the path relative to ``root`` (``extra[<index>]:<name>`` for a
+    file outside it), prefixed ``<source_id>:`` when a source id is given.
     """
     try:
         label = path.resolve().relative_to(root.resolve()).as_posix()
     except ValueError:
-        label = path.name
+        label = f"extra[{index}]:{path.name}"
     return f"{source_id}:{label}" if source_id else label
 
 
@@ -154,23 +208,27 @@ def load_config(
     Args:
         root: config root holding ``machines/``, ``setups/``, ``tasks/`` and
             ``subjects/``; a missing section directory is skipped.
-        extra_files: files merged after the tree, in order (a host-only fragment,
-            per-run override files).
+        extra_files: files merged after the tree, in order (per-run override
+            files). The host file is not one of them.
         source: where the tree comes from (kind, id, revision, dirty); the
             loader never inspects version control itself.
 
     Raises:
+        ConfigSyntaxError: when a file is not valid strict YAML.
         SchemaVersionError: when any file is not schema version 3.
-        ConfigError: for a file that is not a mapping or has unknown sections.
+        ConfigError: for a file that is not a mapping, has unknown sections or is
+            a host file.
+        ConfigValidationError: when the merged document does not validate.
         FileNotFoundError: when an extra file does not exist.
-        pydantic.ValidationError: when the merged document does not validate.
     """
     root = Path(root)
     source = source or RunSource()
-    paths = [*tree_files(root), *(Path(p) for p in extra_files)]
     fragments = []
-    for path in paths:
-        with path.open(encoding="utf-8") as fh:
-            label = source_label(path, root, source.id)
-            fragments.append((label, yaml.safe_load(fh)))
+    for path in tree_files(root):
+        label = source_label(path, root, source.id)
+        fragments.append((label, load_yaml(path.read_text(encoding="utf-8"), label)))
+    for index, extra in enumerate(extra_files):
+        path = Path(extra)
+        label = source_label(path, root, source.id, index)
+        fragments.append((label, load_yaml(path.read_text(encoding="utf-8"), label)))
     return merge_fragments(fragments, root=root, source=source)

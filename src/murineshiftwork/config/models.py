@@ -3,24 +3,34 @@
 A document has four sections, each a collection keyed by name:
 
 - ``machines``: the entities plugged into one host (``devices``, and ``boxes`` as
-  attached devices with valves and their calibrations), plus host facts (``os``,
-  ``paths``, ``services``) and machine-level ``settings``.
-- ``setups``: the machine a setup belongs to and the entities it uses, as a map from
-  role (``bpod``, ``box``, ``sound``, ``cameras``, ...) to an entity name on that
-  machine.
-- ``tasks``: the roles a task requires, its site settings and named ``modes``.
-- ``subjects``: identity, settings, and per-task ``state`` written after sessions.
+  attached devices with ports, valves and their calibrations), plus ``os``,
+  ``paths``, ``services`` and machine-level ``settings``. Secret definitions are
+  not part of the config: they live in the host file only, and the config names a
+  secret with ``{secret: <name>}``.
+- ``setups``: the machine a setup belongs to and the entity it uses for each role.
+- ``tasks``: the task's code ``version``, the roles it requires, site settings and
+  named ``modes``.
+- ``subjects``: identity, settings, and ``state`` (machine-written), keyed by the
+  subject id.
 
-Entities are facts and are typed; settings are a free-form nested mapping with one
-rule (shared keys plain, task keys under ``tasks.<task>``). Unknown keys are refused
-everywhere except where hardware types differ (devices, box ports) and in identity,
-so a typo in a config fails instead of being ignored.
+Authored files are strict: unknown keys are refused everywhere except in a device's
+type-specific fields (which differ per device type and plugin) and in a subject's
+identity, so a typo fails instead of being ignored. Settings are a free-form nested
+mapping with one rule (shared keys plain, task keys under ``tasks.<task>``).
+
+Device types and roles are closed sets: each role a setup fills accepts only certain
+device types (:data:`ROLE_DEVICE_TYPES`), and the ``box`` role takes a box.
+
+Entities and subjects carry an optional generated ``id`` (see
+:mod:`murineshiftwork.config.ids`); ids are unique across the document.
 """
 
 from __future__ import annotations
 
+import re
+from collections.abc import Iterator, Mapping
 from datetime import date, datetime
-from typing import Annotated, Any, Final, Literal
+from typing import Annotated, Any, Final, Literal, get_args
 
 from pydantic import (
     AfterValidator,
@@ -28,8 +38,13 @@ from pydantic import (
     BeforeValidator,
     ConfigDict,
     Field,
+    PositiveInt,
+    field_validator,
     model_validator,
 )
+
+from murineshiftwork.components import RewardLine, ValveCalibration
+from murineshiftwork.config.ids import EntityKind, check_entity_id, check_subject_key
 
 SCHEMA_VERSION: Final = 3
 """The config schema version this package reads and writes."""
@@ -37,8 +52,36 @@ SCHEMA_VERSION: Final = 3
 SECTIONS = ("machines", "setups", "tasks", "subjects")
 """Top-level document sections, in the order a config tree is loaded."""
 
+DeviceType = Literal["bpod", "pulsepal", "stage_tower", "scale", "sound", "cameras"]
+"""The device types a machine can hold."""
+
+DEVICE_TYPES: Final[tuple[str, ...]] = get_args(DeviceType)
+
+Role = Literal["bpod", "pulsepal", "stage", "scale", "sound", "cameras", "box"]
+"""The roles a setup fills and a task requires."""
+
+ROLES: Final[tuple[str, ...]] = get_args(Role)
+
+BOX_ROLE: Final = "box"
+"""The role filled by one of the machine's boxes; every other role takes a device."""
+
+ROLE_DEVICE_TYPES: Final[Mapping[str, frozenset[str]]] = {
+    "bpod": frozenset({"bpod"}),
+    "pulsepal": frozenset({"pulsepal"}),
+    "stage": frozenset({"stage_tower"}),
+    "scale": frozenset({"scale"}),
+    "sound": frozenset({"sound"}),
+    "cameras": frozenset({"cameras"}),
+}
+"""The device types each device role accepts."""
+
 
 def _check_settings(value: dict[str, Any]) -> dict[str, Any]:
+    if "task" in value:
+        raise ValueError(
+            "settings.task is not a settings key: task settings go under "
+            "settings.tasks.<task name>"
+        )
     tasks = value.get("tasks")
     if tasks is None:
         return value
@@ -49,72 +92,104 @@ def _check_settings(value: dict[str, Any]) -> dict[str, Any]:
     return value
 
 
-Settings = Annotated[
-    dict[str, Any],
-    BeforeValidator(lambda v: {} if v is None else v),
-    AfterValidator(_check_settings),
-]
-"""Free-form settings: shared keys plain, task keys under ``tasks.<task>``; null is empty."""
+Settings = Annotated[dict[str, Any], AfterValidator(_check_settings)]
+"""Free-form settings: shared keys plain, task keys under ``tasks.<task>``."""
+
+
+def _iso_timestamp(value: str) -> str:
+    try:
+        if "T" in value or " " in value:
+            datetime.fromisoformat(value)
+        else:
+            date.fromisoformat(value)
+    except ValueError as exc:
+        raise ValueError(f"{value!r} is not an ISO 8601 date or date-time") from exc
+    return value
+
+
+IsoTimestamp = Annotated[str, AfterValidator(_iso_timestamp)]
+"""An ISO 8601 date or date-time, kept as written (dates stay dates)."""
+
+_PLAIN_INT = re.compile(r"^[1-9][0-9]*$")
+
+
+def _port_number(value: Any) -> Any:
+    if isinstance(value, str) and not _PLAIN_INT.match(value):
+        raise ValueError(f"port number {value!r} must be a plain positive integer")
+    return value
+
+
+PortNumber = Annotated[PositiveInt, BeforeValidator(_port_number)]
+"""A box port or valve number: a positive integer written without leading zeros."""
+
+
+def _id_field(kind: EntityKind) -> Any:
+    return AfterValidator(lambda v: check_entity_id(v, kind))
 
 
 class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
-class SecretRef(_Strict):
-    """A secret referenced by name; the value is filled in on the executing host."""
-
-    secret: str
-
-
 class Device(BaseModel):
-    """A device on a machine, identified by ``type``.
+    """A device on a machine, identified by its ``type``.
 
-    Fields beyond ``type`` and the port depend on the device type and are kept as
-    given (``model_extra``). A ``port`` names the device directly (``COM1``);
+    Fields beyond these depend on the device type and its plugin, and are kept as
+    given (``model_extra``). ``port`` names the device directly (``COM1``);
     ``port_by_path`` names a stable bus path that the executing host turns into a
     device node.
     """
 
     model_config = ConfigDict(extra="allow")
 
-    type: str
+    id: Annotated[str, _id_field("device")] | None = None
+    type: DeviceType
     port: str | None = None
     port_by_path: str | None = None
-
-
-class Calibration(_Strict):
-    """Valve calibration: ``points`` are ``(open time in s, volume in uL)`` pairs."""
-
-    updated: datetime | date | None = None
-    points: list[tuple[float, float]] = Field(default_factory=list)
 
 
 class Valve(_Strict):
     """One valve of a box; without a calibration it cannot deliver a set volume."""
 
-    calibration: Calibration | None = None
+    calibration: ValveCalibration | None = None
 
 
-class Port(BaseModel):
-    """One port of a box; fields other than ``water`` depend on the hardware."""
+LIQUID: Final = "liquid"
+"""The reward modality delivered through a valve, which must then be calibrated."""
 
-    model_config = ConfigDict(extra="allow")
 
-    water: bool = False
+class Port(_Strict):
+    """One port of a box; ``reward`` is the line it delivers, when it delivers one."""
+
+    reward: RewardLine | None = None
 
 
 class Box(_Strict):
-    """A box attached to a machine: ports, valves with calibrations, lick sensors."""
+    """A box attached to a machine: ports, valves with calibrations, wiring."""
 
-    ports: dict[int, Port] = Field(default_factory=dict)
-    valves: dict[int, Valve] = Field(default_factory=dict)
+    id: Annotated[str, _id_field("box")] | None = None
+    ports: dict[PortNumber, Port] = Field(default_factory=dict)
+    valves: dict[PortNumber, Valve] = Field(default_factory=dict)
     lick_sensors: dict[str, str] = Field(default_factory=dict)
+    bnc: dict[PortNumber, str] = Field(default_factory=dict)
+    pulsepal: dict[PortNumber, str] = Field(default_factory=dict)
+
+    def uncalibrated_rewarded_ports(self) -> list[int]:
+        """Return the liquid-reward ports whose valve has no calibration."""
+        out = []
+        for number, port in sorted(self.ports.items()):
+            if port.reward is None or port.reward.modality != LIQUID:
+                continue
+            valve = self.valves.get(number)
+            if valve is None or valve.calibration is None:
+                out.append(number)
+        return out
 
 
 class Machine(_Strict):
     """One host and its entities. Device and box names share one namespace."""
 
+    id: Annotated[str, _id_field("machine")] | None = None
     os: str | None = None
     paths: dict[str, str] = Field(default_factory=dict)
     services: dict[str, dict[str, Any]] = Field(default_factory=dict)
@@ -133,19 +208,23 @@ class Machine(_Strict):
 class Setup(_Strict):
     """A setup: the machine it belongs to and the entity it uses for each role."""
 
+    id: Annotated[str, _id_field("setup")] | None = None
     machine: str
-    uses: dict[str, str] = Field(default_factory=dict)
+    uses: dict[Role, str] = Field(default_factory=dict)
     settings: Settings = Field(default_factory=dict)
 
 
 class Task(_Strict):
-    """Site settings for a task: required roles, settings and named modes.
+    """A task: its code version, required roles, settings and named modes.
 
-    A mode is a settings block applied on top of the task's settings when the run
-    selects it; it stays at the task level, so subject settings still win over it.
+    ``version`` is the version of the task's trial logic, set by the task package
+    (level 0); every run records it. A mode is a settings block applied on top of
+    the task's settings when the run selects it; it stays at the task level, so
+    subject settings still win over it.
     """
 
-    requires: list[str] = Field(default_factory=list)
+    version: PositiveInt | None = None
+    requires: list[Role] = Field(default_factory=list)
     settings: Settings = Field(default_factory=dict)
     modes: dict[str, Settings] = Field(default_factory=dict)
 
@@ -155,25 +234,72 @@ class Identity(BaseModel):
 
     model_config = ConfigDict(extra="allow")
 
-    registered: datetime | date | None = None
+    registered: IsoTimestamp | None = None
     project: str | None = None
     experiment: str | None = None
     aliases: list[str] = Field(default_factory=list)
 
 
-class Subject(_Strict):
-    """A subject: identity, settings, and ``state`` per task (machine-written)."""
+class SubjectState(_Strict):
+    """Machine-written state, at the same paths as settings (``tasks.<task>...``)."""
 
+    tasks: dict[str, dict[str, Any]] = Field(default_factory=dict)
+
+
+class Subject(_Strict):
+    """A subject: identity, settings, and machine-written ``state``."""
+
+    id: Annotated[str, _id_field("subject")] | None = None
     identity: Identity = Field(default_factory=Identity)
     settings: Settings = Field(default_factory=dict)
-    state: dict[str, dict[str, Any]] = Field(default_factory=dict)
+    state: SubjectState = Field(default_factory=SubjectState)
 
 
 class ConfigDocument(_Strict):
-    """The merged config: every file is a fragment of one document of this shape."""
+    """The merged config: every file is a fragment of one document of this shape.
+
+    Subject keys must be namespace-compliant subject ids (test subjects starting
+    with ``_`` aside), and ids are unique across machines, devices, boxes, setups
+    and subjects.
+    """
 
     schema_version: Literal[3] = SCHEMA_VERSION
     machines: dict[str, Machine] = Field(default_factory=dict)
     setups: dict[str, Setup] = Field(default_factory=dict)
     tasks: dict[str, Task] = Field(default_factory=dict)
     subjects: dict[str, Subject] = Field(default_factory=dict)
+
+    @field_validator("subjects")
+    @classmethod
+    def _subject_keys(cls, value: dict[str, Subject]) -> dict[str, Subject]:
+        for key in value:
+            check_subject_key(key)
+        return value
+
+    @model_validator(mode="after")
+    def _unique_ids(self) -> ConfigDocument:
+        owners: dict[str, str] = {}
+        for owner, entity_id in self._ids():
+            if entity_id in owners:
+                raise ValueError(
+                    f"id {entity_id!r} is used by both {owners[entity_id]} and {owner}"
+                )
+            owners[entity_id] = owner
+        return self
+
+    def _ids(self) -> Iterator[tuple[str, str]]:
+        for m_name, machine in self.machines.items():
+            if machine.id:
+                yield f"machines.{m_name}", machine.id
+            for d_name, device in machine.devices.items():
+                if device.id:
+                    yield f"machines.{m_name}.devices.{d_name}", device.id
+            for b_name, box in machine.boxes.items():
+                if box.id:
+                    yield f"machines.{m_name}.boxes.{b_name}", box.id
+        for s_name, setup in self.setups.items():
+            if setup.id:
+                yield f"setups.{s_name}", setup.id
+        for subj_name, subject in self.subjects.items():
+            if subject.id:
+                yield f"subjects.{subj_name}", subject.id
