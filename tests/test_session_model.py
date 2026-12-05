@@ -288,9 +288,9 @@ def test_state_update_refuses_bad_fields(fields):
 def resolved() -> ResolvedRun:
     run = ResolvedRun(
         machine=ResolvedMachine(name="machine-a"),
-        setup="setup-a",
-        subject="sub_m0000001_001",
-        task="sequence",
+        setup={"name": "setup-a"},
+        subject={"name": "sub_m0000001_001"},
+        task={"name": "sequence"},
         settings={"tasks": {"sequence": {"iti_s": 0.5}}},
         run_id=SESSION_UUID,
     )
@@ -311,7 +311,7 @@ def test_run_record_round_trips_and_checks_the_payload_hash(resolved):
     assert back.payload_sha256 == resolved.compute_hash()
 
     tampered = json.loads(record.to_json())
-    tampered["resolved"]["task"] = "other"
+    tampered["resolved"]["task"] = {"name": "other"}
     with pytest.raises(ContentHashError):
         RunRecord.from_json(json.dumps(tampered))
 
