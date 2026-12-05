@@ -3,27 +3,51 @@
 A ``ResolvedRun`` holds everything the executing host needs and nothing it has to look
 up in the config: the selected entities with referenced files inlined, the settings of
 the running task, the subject's state for that task, and provenance for every value.
-Host-specific work (device nodes from ``port_by_path``, secret values, local paths)
-happens after it, on the host that executes the run.
+Host-specific work (device nodes from ``port_by_path``, secret values, path
+expansion) happens after it, on the host that executes the run. The host file is
+never read to resolve a run, and secrets appear only by name (``secrets_required``).
 
-It is plain JSON data. ``payload_sha256`` is the sha256 of the canonical JSON of the
-payload without the fields that describe one resolution rather than what runs
-(``payload_sha256``, ``run_id``, ``source``, ``provenance``). The hash covers values,
-entities, state and package versions only, so it does not depend on how the config
-is split into files or where it was checked out: two sessions with the same hash ran
-the same config, and a receiver can check that the payload arrived unchanged.
+**Immutable and unshared.** The model is frozen and its data fields are deep,
+read-only copies (:mod:`murineshiftwork.config.frozen`), so a run shares nothing
+mutable with the loaded config and cannot change after its hash is taken.
+
+**Versioned and tolerant.** Authored config files refuse unknown keys; the payload
+does not, because it travels between hosts that may run different releases. It
+carries ``payload_version`` (``major.minor``) and ``features``, the optional
+behaviour it depends on. A reader accepts a payload of its own major version, keeps
+fields it does not know verbatim, and refuses a payload of another major version or
+one that names a feature it does not know. Adding a field or a feature is a minor
+change; changing the meaning of one is a major change.
+
+**Hash.** ``payload_sha256`` is the sha256 of the RFC 8785 canonical JSON of the
+fields in :data:`HASH_SCOPE`: settings, the entities (``uses``, ``devices``,
+``boxes``), the task with its version, the mode, ``requires``, the package versions
+and the level-0 defaults hash. Everything that describes one resolution rather than
+what runs is outside it: ``run_id`` and the request placeholders, ``source``,
+``resolved_by``, ``provenance``; so are the subject, its identity and state, the
+setup and machine names, and the machine's ``os``, ``paths`` and ``services``, which
+are host facts the executing host may override at bind. Two sessions with the same
+hash ran the same config, whatever the file layout, host or time of resolution.
 """
 
 from __future__ import annotations
 
-import hashlib
 import json
-from typing import Any, Literal
+from collections.abc import Mapping
+from typing import Annotated, Any, Final, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
-from murineshiftwork.config.errors import ContentHashError, SchemaVersionError
-from murineshiftwork.config.models import SCHEMA_VERSION, Box, Device, Identity
+from murineshiftwork.config.canonical import sha256_hex
+from murineshiftwork.config.errors import (
+    ConfigError,
+    ContentHashError,
+    PayloadVersionError,
+    SchemaVersionError,
+)
+from murineshiftwork.config.frozen import FrozenDict, freeze
+from murineshiftwork.config.models import SCHEMA_VERSION
+from murineshiftwork.config.request import ContainerRef, GroupRef, RunId, RunKind
 
 Level = Literal["defaults", "machine", "setup", "task", "mode", "subject", "run"]
 """Config levels, lowest priority first."""
@@ -38,35 +62,50 @@ LEVELS: tuple[Level, ...] = (
     "run",
 )
 
-HASH_EXCLUDE = frozenset({"payload_sha256", "run_id", "source", "provenance"})
+PAYLOAD_VERSION: Final = "1.0"
+"""The payload format this package writes (``major.minor``)."""
+
+KNOWN_FEATURES: Final[frozenset[str]] = frozenset()
+"""Optional payload features this reader understands."""
+
+HASH_SCOPE: Final = (
+    "settings",
+    "uses",
+    "devices",
+    "boxes",
+    "task",
+    "mode",
+    "requires",
+    "packages",
+    "defaults_sha256",
+)
+"""Top-level payload fields covered by ``payload_sha256``."""
+
+FrozenMap = Annotated[dict[str, Any], AfterValidator(freeze)]
 
 
-def canonical_json(value: Any) -> str:
-    """Return the canonical JSON text of ``value``: sorted keys, no whitespace, UTF-8.
-
-    Raises:
-        ValueError: for NaN or infinite floats, which have no JSON form.
-    """
-    return json.dumps(
-        value,
-        sort_keys=True,
-        separators=(",", ":"),
-        ensure_ascii=False,
-        allow_nan=False,
-    )
+def hash_view(payload: Mapping[str, Any]) -> dict[str, Any]:
+    """Return the part of a payload (as JSON data) that ``payload_sha256`` covers."""
+    return {key: payload[key] for key in HASH_SCOPE if key in payload}
 
 
-def sha256_hex(value: Any) -> str:
-    """Return the sha256 hex digest of the canonical JSON of ``value``."""
-    return hashlib.sha256(canonical_json(value).encode("utf-8")).hexdigest()
+class _Wire(BaseModel):
+    """A payload model: frozen, keeps unknown fields verbatim and read-only."""
+
+    model_config = ConfigDict(extra="allow", frozen=True)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _freeze_unknown(cls, data: Any) -> Any:
+        if isinstance(data, Mapping):
+            return {
+                k: v if k in cls.model_fields else freeze(v) for k, v in data.items()
+            }
+        return data
 
 
-class _Strict(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-
-class Source(_Strict):
-    """Where a value came from: its level and the file (relative to the config root).
+class Source(_Wire):
+    """Where a value came from: its level and its file label.
 
     ``file`` is ``None`` for values that did not come from a file: package defaults
     and run overrides passed in memory.
@@ -76,7 +115,7 @@ class Source(_Strict):
     file: str | None = None
 
 
-class RunSource(_Strict):
+class RunSource(_Wire):
     """Where the config of a run came from.
 
     Attributes:
@@ -93,23 +132,47 @@ class RunSource(_Strict):
     dirty: bool | None = None
 
 
-class ResolvedMachine(_Strict):
-    """The machine the run's setup belongs to, without its entity collections."""
+class EntityRef(_Wire):
+    """An entity by name, with its generated id when it has one."""
 
     name: str
+    id: str | None = None
+
+
+class TaskRef(_Wire):
+    """The running task and the version of its trial logic (``None`` when unknown)."""
+
+    name: str
+    version: int | None = None
+
+
+class ResolvedMachine(_Wire):
+    """The setup's machine, without its entity collections (host facts, unhashed)."""
+
+    name: str
+    id: str | None = None
     os: str | None = None
-    paths: dict[str, str] = Field(default_factory=dict)
-    services: dict[str, dict[str, Any]] = Field(default_factory=dict)
+    paths: FrozenMap = Field(default_factory=FrozenDict)
+    services: FrozenMap = Field(default_factory=FrozenDict)
 
 
-class ResolvedRun(_Strict):
+class ResolvedRun(_Wire):
     """One resolved run, ready to be sent to the host that executes it.
 
     Attributes:
+        payload_version: payload format, ``major.minor``.
+        features: optional behaviour this payload needs the reader to understand.
         schema_version: config schema version the run was resolved from.
-        machine: the setup's machine (host facts and services).
-        setup, subject, task, mode: what was resolved.
-        requires: roles the task requires; all present in ``uses``.
+        kind: the kind of run (only ``session`` resolves today).
+        run_id: the request's run id; the session's ``session_uuid``.
+        container, parent_run_id, group: the request's placeholders.
+        source: where the config came from.
+        resolved_by: ``local``, or the name of the server that resolved it.
+        machine: the setup's machine (name, id and host facts).
+        setup, subject: name and id.
+        task: name and version of the task's trial logic.
+        mode: the task mode applied, if any.
+        requires: roles the task requires; all filled in ``uses``.
         uses: role to entity name, as the setup selects them.
         devices: the selected devices, by name; file references inlined as
             ``{"file", "content_sha256", "content"}``.
@@ -118,41 +181,48 @@ class ResolvedRun(_Strict):
             under ``tasks.<task>`` (no other task's block).
         state: the subject's state for the running task.
         identity: the subject's identity.
-        secrets: JSON pointer (into this payload) to secret name for every
-            ``{secret: name}`` reference; values are never resolved here.
+        secrets_required: names of the secrets the executing host must supply;
+            each appears in the payload as ``{"secret": name}``.
         provenance: JSON pointer (into this payload) to the level and file of
             each value that came from config.
-        packages: distribution name to version of the packages whose defaults
-            were used, as the caller reports them.
-        run_id: identifier of this run, when the caller assigns one.
-        source: where the config came from.
-        payload_sha256: sha256 of the canonical JSON of the payload without
-            ``payload_sha256``, ``run_id``, ``source`` and ``provenance``.
+        packages: distribution name to version of the packages used to resolve.
+        defaults_sha256: hash of the task package's level-0 defaults, if given.
+        payload_sha256: sha256 of the canonical JSON of :data:`HASH_SCOPE`.
     """
 
+    payload_version: str = PAYLOAD_VERSION
+    features: tuple[str, ...] = ()
     schema_version: Literal[3] = SCHEMA_VERSION
-    machine: ResolvedMachine
-    setup: str
-    subject: str
-    task: str
-    mode: str | None = None
-    requires: list[str] = Field(default_factory=list)
-    uses: dict[str, str] = Field(default_factory=dict)
-    devices: dict[str, Device] = Field(default_factory=dict)
-    boxes: dict[str, Box] = Field(default_factory=dict)
-    settings: dict[str, Any] = Field(default_factory=dict)
-    state: dict[str, Any] = Field(default_factory=dict)
-    identity: Identity = Field(default_factory=Identity)
-    secrets: dict[str, str] = Field(default_factory=dict)
-    provenance: dict[str, Source] = Field(default_factory=dict)
-    packages: dict[str, str] = Field(default_factory=dict)
-    run_id: str | None = None
+    kind: RunKind = "session"
+    run_id: RunId
+    container: ContainerRef | None = None
+    parent_run_id: RunId | None = None
+    group: GroupRef | None = None
     source: RunSource = Field(default_factory=RunSource)
+    resolved_by: str = "local"
+    machine: ResolvedMachine
+    setup: EntityRef
+    subject: EntityRef
+    task: TaskRef
+    mode: str | None = None
+    requires: tuple[str, ...] = ()
+    uses: FrozenMap = Field(default_factory=FrozenDict)
+    devices: FrozenMap = Field(default_factory=FrozenDict)
+    boxes: FrozenMap = Field(default_factory=FrozenDict)
+    settings: FrozenMap = Field(default_factory=FrozenDict)
+    state: FrozenMap = Field(default_factory=FrozenDict)
+    identity: FrozenMap = Field(default_factory=FrozenDict)
+    secrets_required: tuple[str, ...] = ()
+    provenance: Annotated[dict[str, Source], AfterValidator(FrozenDict)] = Field(
+        default_factory=FrozenDict
+    )
+    packages: FrozenMap = Field(default_factory=FrozenDict)
+    defaults_sha256: str | None = None
     payload_sha256: str = ""
 
     def compute_hash(self) -> str:
-        """Return the content hash of this payload as it is now."""
-        return sha256_hex(self.model_dump(mode="json", exclude=set(HASH_EXCLUDE)))
+        """Return the content hash of this payload."""
+        return sha256_hex(hash_view(self.model_dump(mode="json")))
 
     def with_hash(self) -> ResolvedRun:
         """Return a copy whose ``payload_sha256`` matches its payload."""
@@ -164,12 +234,7 @@ class ResolvedRun(_Strict):
         Raises:
             ContentHashError: when it does not.
         """
-        actual = self.compute_hash()
-        if self.payload_sha256 != actual:
-            raise ContentHashError(
-                f"payload hash mismatch: payload says {self.payload_sha256!r}, "
-                f"content gives {actual!r}"
-            )
+        _check_hash(self.payload_sha256, self.compute_hash())
 
     def to_json(self, *, indent: int | None = None) -> str:
         """Return the run as JSON text."""
@@ -177,20 +242,84 @@ class ResolvedRun(_Strict):
 
     @classmethod
     def from_json(cls, text: str | bytes, *, verify: bool = True) -> ResolvedRun:
-        """Parse a run from JSON text, by default checking its content hash.
+        """Parse a run from JSON text.
+
+        The version checks run on the raw JSON before the model is built, and the
+        hash is checked over the raw JSON as received, so fields this reader does
+        not know are covered as the sender hashed them.
 
         Raises:
-            SchemaVersionError: when the payload is not schema version 3.
+            PayloadVersionError: for another major ``payload_version``, or a
+                feature this reader does not know.
+            SchemaVersionError: when the payload is not config schema version 3.
             ContentHashError: when ``verify`` is true and the hash does not match.
+            ConfigError: for text that is not one JSON object, or has duplicate
+                keys or non-finite numbers.
             pydantic.ValidationError: when the payload does not validate.
         """
-        data = json.loads(text)
-        if isinstance(data, dict) and data.get("schema_version") != SCHEMA_VERSION:
-            raise SchemaVersionError(
-                f"resolved run has schema_version {data.get('schema_version')!r}, "
-                f"this reader reads {SCHEMA_VERSION} only"
-            )
-        run = cls.model_validate(data)
+        data = _parse_json_object(text)
+        check_payload_version(data)
         if verify:
-            run.verify()
-        return run
+            _check_hash(data.get("payload_sha256"), sha256_hex(hash_view(data)))
+        return cls.model_validate(data)
+
+
+def check_payload_version(data: Mapping[str, Any]) -> None:
+    """Check that a payload (as JSON data) can be read by this package.
+
+    Raises:
+        PayloadVersionError: for a missing or malformed ``payload_version``,
+            another major version, or a feature this reader does not know.
+        SchemaVersionError: when ``schema_version`` is not the integer 3.
+    """
+    version = data.get("payload_version")
+    major = PAYLOAD_VERSION.split(".")[0]
+    parts = version.split(".") if isinstance(version, str) else []
+    if len(parts) != 2 or not all(p.isdigit() for p in parts):
+        raise PayloadVersionError(
+            f"payload_version must be 'major.minor', found {version!r}"
+        )
+    if parts[0] != major:
+        raise PayloadVersionError(
+            f"payload_version {version} is not readable here: this reader reads "
+            f"major version {major} ({PAYLOAD_VERSION})"
+        )
+    features = data.get("features", [])
+    if not isinstance(features, list) or not all(isinstance(f, str) for f in features):
+        raise PayloadVersionError("features must be a list of names")
+    unknown = sorted(set(features) - KNOWN_FEATURES)
+    if unknown:
+        raise PayloadVersionError(
+            f"payload needs features this reader does not know: {unknown}"
+        )
+    schema = data.get("schema_version")
+    if type(schema) is not int or schema != SCHEMA_VERSION:
+        raise SchemaVersionError(
+            f"resolved run has schema_version {schema!r}, this reader reads "
+            f"{SCHEMA_VERSION} only"
+        )
+
+
+def _check_hash(stated: Any, actual: str) -> None:
+    if stated != actual:
+        raise ContentHashError(
+            f"payload hash mismatch: payload says {stated!r}, content gives {actual!r}"
+        )
+
+
+def _parse_json_object(text: str | bytes) -> dict[str, Any]:
+    def no_duplicates(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        out: dict[str, Any] = {}
+        for key, value in pairs:
+            if key in out:
+                raise ConfigError(f"duplicate key {key!r} in JSON")
+            out[key] = value
+        return out
+
+    def no_constant(name: str) -> Any:
+        raise ConfigError(f"{name} is not a JSON number")
+
+    data = json.loads(text, object_pairs_hook=no_duplicates, parse_constant=no_constant)
+    if not isinstance(data, dict):
+        raise ConfigError("a resolved run must be a JSON object")
+    return data

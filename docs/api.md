@@ -131,7 +131,31 @@ file models (`model` + `schema_version`). The config and session models build on
     options:
       show_source: false
 
-::: murineshiftwork.config.resolve.resolve
+::: murineshiftwork.config.strict_yaml
+    options:
+      members: false
+      show_source: false
+
+::: murineshiftwork.config.merge
+    options:
+      members: false
+      show_source: false
+
+::: murineshiftwork.config.request.RunRequest
+    options:
+      members: true
+      show_source: false
+
+::: murineshiftwork.config.resolve
+    options:
+      members: [resolve, check_reference, defaults_sha256]
+      show_source: false
+
+::: murineshiftwork.config.canonical
+    options:
+      show_source: false
+
+::: murineshiftwork.config.ids
     options:
       show_source: false
 

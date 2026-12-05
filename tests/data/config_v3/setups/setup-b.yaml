@@ -1,8 +1,9 @@
 ---
 schema_version: 3
 setups:
-  bravo:
+  setup-b:
+    id: stp-a0000002
     machine: machine-a
-    uses: {bpod: bpod-b, box: lambda, sound: speaker-b}
+    uses: {bpod: bpod-b, box: box-b, sound: speaker-b}
     settings:
       calibration_policy: {stale_days: 180}
