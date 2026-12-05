@@ -8,25 +8,18 @@
 | ``<base>.msw.trials.jsonl`` | ``msw.trials`` 2.0 | ``TrialsHeader`` + ``Trial`` | header, then one line per row, appended |
 | ``<base>.msw.state.jsonl`` | ``msw.state_updates`` 1.0 | ``StateUpdate`` | one line per update, appended |
 
-Every file declares ``model`` and ``schema_version`` (``major.minor``); a reader reads
-any minor of its major and keeps fields it does not know. All content is strict JSON:
+Every file declares ``model`` and ``schema_version`` (``major.minor``) and its class is
+registered in the shared model registry; a reader reads any minor of its major and
+keeps fields it does not know. Shared parts (reward, trial time, clocks, statuses) are
+the ones in ``murineshiftwork.components``. All content is strict JSON:
 no NaN, no tuples, string keys only.
 
 Sessions of the v2 era (``msw_format_version: 2``, ``.msw.df.jsonl``) are not read by
 these models; ``murineshiftwork.readers`` reads them as before.
 """
 
-from murineshiftwork.session_model._standins import (
-    SCHEMA_VERSIONS,
-    ClockAnchor,
-    Event,
-    Reward,
-    SchemaVersionError,
-    Status,
-    TrialTime,
-    check_schema_version,
-)
 from murineshiftwork.session_model.base import (
+    READ_CONTEXT,
     DataModel,
     StrictJsonModel,
     VersionedFile,
@@ -56,6 +49,7 @@ from murineshiftwork.session_model.state import (
     read_state_text,
 )
 from murineshiftwork.session_model.trial import (
+    Event,
     Hardware,
     Trial,
     TrialsHeader,
@@ -65,34 +59,28 @@ from murineshiftwork.session_model.trial import (
 )
 
 __all__ = [
-    "SCHEMA_VERSIONS",
+    "READ_CONTEXT",
     "SESSION_FILES",
     "STATE_TARGET_KINDS",
     "BoundRecord",
-    "ClockAnchor",
     "ConfigRef",
     "Counts",
     "DataModel",
     "Event",
     "FileRef",
     "Hardware",
-    "Reward",
     "RunRecord",
     "RunRequest",
-    "SchemaVersionError",
     "Session",
     "SessionIdentity",
     "Software",
     "StateTarget",
     "StateUpdate",
-    "Status",
     "StrictJsonModel",
     "Trial",
-    "TrialTime",
     "TrialsHeader",
     "VersionedFile",
     "check_json_value",
-    "check_schema_version",
     "dumps_line",
     "header_line",
     "loads_strict",

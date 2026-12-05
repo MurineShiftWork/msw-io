@@ -26,13 +26,9 @@ from typing import Any, Literal, Self
 
 from pydantic import Field, model_validator
 
-from murineshiftwork.session_model._standins import (
-    SCHEMA_VERSIONS,
-    Event,
-    Reward,
-    TrialTime,
-)
+from murineshiftwork.components import ClockName, Reward, TrialTime, register
 from murineshiftwork.session_model.base import (
+    READ_CONTEXT,
     DataModel,
     StrictJsonModel,
     UuidStr,
@@ -51,16 +47,28 @@ def trial_uuid(session_uuid: str, row: int) -> str:
     return str(uuid.uuid5(uuid.UUID(session_uuid), str(row)))
 
 
+@register
 class TrialsHeader(VersionedFile):
     """First line of the trial rows file."""
 
-    MODEL = "msw.trials"
-
     model: Literal["msw.trials"] = "msw.trials"
-    schema_version: str = SCHEMA_VERSIONS["msw.trials"]
+    schema_version: str = "2.0"
     session_uuid: UuidStr
     task: str
     task_version: int | str
+
+
+class Event(DataModel):
+    """A task event: what happened, when, on which clock.
+
+    ``data`` holds the event's own fields (a poke's port; for a setting changed
+    during the run, its path, new and previous value).
+    """
+
+    name: str
+    t: float
+    clock: ClockName = "bpod"
+    data: dict[str, Any] = Field(default_factory=dict)
 
 
 class Hardware(DataModel):
@@ -79,7 +87,8 @@ class Trial(StrictJsonModel):
         row: 0-based line number among the rows, counting every row.
         trial_index: the task's own trial counter; ``None`` on rows that are not
             task trials (barcode rows).
-        trial_uuid: ``trial_uuid(session_uuid, row)``; checked.
+        trial_uuid: ``trial_uuid(session_uuid, row)``; filled when not given,
+            checked when given.
         task_version: the task logic version that wrote the row.
         kind: tags (``task``, ``barcode``, ``free_reward``, ``perturbed:<name>``).
         t: wall time at trial end and the Bpod times.
@@ -94,7 +103,7 @@ class Trial(StrictJsonModel):
     session_uuid: UuidStr
     row: int = Field(ge=0)
     trial_index: int | None = Field(default=None, ge=0)
-    trial_uuid: str = ""
+    trial_uuid: str
     task_version: int | str
     kind: list[str] = Field(default_factory=lambda: ["task"])
     t: TrialTime
@@ -106,12 +115,22 @@ class Trial(StrictJsonModel):
     hw: Hardware = Field(default_factory=Hardware)
     info: dict[str, Any] | None = None
 
+    @model_validator(mode="before")
+    @classmethod
+    def _default_trial_uuid(cls, data: Any) -> Any:
+        if isinstance(data, dict) and not data.get("trial_uuid"):
+            try:
+                return data | {
+                    "trial_uuid": trial_uuid(data["session_uuid"], data["row"])
+                }
+            except (KeyError, TypeError, ValueError):
+                return data  # the field validators report what is missing or wrong
+        return data
+
     @model_validator(mode="after")
     def _check_row(self) -> Self:
         expected = trial_uuid(self.session_uuid, self.row)
-        if not self.trial_uuid:
-            self.trial_uuid = expected
-        elif self.trial_uuid != expected:
+        if self.trial_uuid != expected:
             raise ValueError(
                 f"trial_uuid {self.trial_uuid} does not match session_uuid and row "
                 f"{self.row} (expected {expected})"
@@ -127,7 +146,7 @@ class Trial(StrictJsonModel):
     @classmethod
     def from_line(cls, line: str) -> Self:
         """Parse one row line (strict JSON: NaN and Infinity refused)."""
-        return cls.model_validate(loads_strict(line))
+        return cls.model_validate(loads_strict(line), context=READ_CONTEXT)
 
 
 def read_trials_text(
@@ -138,7 +157,7 @@ def read_trials_text(
     A last line without its newline is a row cut off by a crash and is dropped.
 
     Raises:
-        SchemaVersionError: the first line is not an ``msw.trials`` 2.x header.
+        RegistryError: the first line is not an ``msw.trials`` 2.x header.
         ValueError: rows out of order or from another session.
         pydantic.ValidationError: a row does not match ``row_model``.
     """
@@ -163,6 +182,7 @@ def header_line(header: TrialsHeader) -> str:
 
 
 __all__ = [
+    "Event",
     "Hardware",
     "Trial",
     "TrialsHeader",

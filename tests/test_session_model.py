@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import json
 import math
-import subprocess
-import sys
 import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -14,6 +12,7 @@ import numpy as np
 import pytest
 from pydantic import ValidationError
 
+from murineshiftwork.components import REGISTRY, RegistryError, TrialTime, lookup
 from murineshiftwork.config import ContentHashError, ResolvedMachine, ResolvedRun
 from murineshiftwork.readers.session import read_session_data
 from murineshiftwork.session_model import (
@@ -22,14 +21,12 @@ from murineshiftwork.session_model import (
     Counts,
     RunRecord,
     RunRequest,
-    SchemaVersionError,
     Session,
     SessionIdentity,
     StateTarget,
     StateUpdate,
     Trial,
     TrialsHeader,
-    TrialTime,
     header_line,
     loads_strict,
     read_state_text,
@@ -57,7 +54,7 @@ def make_session(**update) -> Session:
         ),
         config=ConfigRef(payload_sha256="a" * 64, run_id=SESSION_UUID),
         files={"run": "x.msw.run.json", "trials": "x.msw.trials.jsonl"},
-        clocks={"bpod": {"at": 0.0, "wall": T0}},
+        clocks={"bpod": {"origin_wall": T0}},
     )
     return session.model_copy(update=update) if update else session
 
@@ -68,7 +65,11 @@ def make_trial(row: int, **fields) -> Trial:
         "row": row,
         "trial_index": row,
         "task_version": 3,
-        "t": TrialTime(end_wall=T0 + timedelta(seconds=row), start_bpod=row * 1.0),
+        "t": TrialTime(
+            end_wall=T0 + timedelta(seconds=row),
+            start_bpod=row * 1.0,
+            end_bpod=row * 1.0 + 0.5,
+        ),
     }
     return Trial(**(base | fields))
 
@@ -122,13 +123,13 @@ def test_session_keeps_unknown_fields_and_reads_newer_minor():
 )
 def test_session_refuses_other_declarations(model, version):
     data = make_session().to_data() | {"model": model, "schema_version": version}
-    with pytest.raises(SchemaVersionError):
+    with pytest.raises((RegistryError, ValueError)):
         Session.from_data(data)
 
 
 def test_v2_session_yaml_is_not_read_as_v3():
     v2 = next((DATA / "fixture_v2").glob("*.msw.session.yaml")).read_text()
-    with pytest.raises(SchemaVersionError):
+    with pytest.raises(RegistryError):
         Session.from_yaml(v2)
 
 
@@ -350,9 +351,14 @@ def test_v2_session_reader_still_reads_v2_sessions(fixture):
     assert data["df"] is not None and len(data["df"]) > 0
 
 
-def test_package_imports_without_the_shared_components_package():
-    code = (
-        "import sys, murineshiftwork.session_model; "
-        "sys.exit(any(m.startswith('murineshiftwork.components') for m in sys.modules))"
-    )
-    assert subprocess.run([sys.executable, "-c", code], check=False).returncode == 0
+def test_file_models_are_registered():
+    for name, version, cls in [
+        ("msw.session", "3.2", Session),
+        ("msw.trials", "2.0", TrialsHeader),
+        ("msw.state_updates", "1.0", StateUpdate),
+        ("msw.run", "1.0", RunRecord),
+        ("msw.bound_run", "1.1", BoundRecord),
+    ]:
+        assert lookup(name, version) is cls
+    loaded = REGISTRY.load(make_session().to_data())
+    assert loaded == make_session()

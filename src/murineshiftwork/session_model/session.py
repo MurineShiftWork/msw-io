@@ -19,12 +19,12 @@ from typing import Any, Literal, Self
 import yaml
 from pydantic import AwareDatetime, Field, model_validator
 
-from murineshiftwork.session_model._standins import (
-    SCHEMA_VERSIONS,
-    ClockAnchor,
-    Status,
+from murineshiftwork.components import Clocks, RewardLine, Status, register
+from murineshiftwork.session_model.base import (
+    DataModel,
+    UuidStr,
+    VersionedFile,
 )
-from murineshiftwork.session_model.base import DataModel, UuidStr, VersionedFile
 
 
 class SessionIdentity(DataModel):
@@ -87,6 +87,7 @@ SESSION_FILES = ("run", "bound", "state", "trials", "log")
 """Roles in ``Session.files``; other roles may be added."""
 
 
+@register
 class Session(VersionedFile):
     """The session envelope, written at start and at end.
 
@@ -94,27 +95,24 @@ class Session(VersionedFile):
         status: ``running`` in the start version; the final status at end.
         files: role to file name (in the acquisition folder) for ``run``,
             ``bound``, ``state``, ``trials`` and ``log``.
-        clocks: clock name to its anchor on wall time (``bpod``).
-        reward: session-level reward facts (modality and substance per port);
-            free-form until the shared reward component is used here.
+        clocks: clock name (``bpod``) to its mapping to wall time.
+        reward: port number to what its line delivers (modality, substance).
         host: the executing host's facts (hostname, platform, user).
         host_session: the host session this acquisition belongs to (ephys).
         summary: the task's end-of-session slot, typed per task later.
         metadata: free-form operator metadata (``-m KEY=VALUE``).
     """
 
-    MODEL = "msw.session"
-
     model: Literal["msw.session"] = "msw.session"
-    schema_version: str = SCHEMA_VERSIONS["msw.session"]
+    schema_version: str = "3.0"
     msw_format_version: Literal[3] = 3
     status: Status = "running"
     identity: SessionIdentity
     software: Software = Field(default_factory=Software)
     config: ConfigRef
     files: dict[str, str] = Field(default_factory=dict)
-    clocks: dict[str, ClockAnchor] = Field(default_factory=dict)
-    reward: dict[str, Any] | None = None
+    clocks: Clocks = Field(default_factory=lambda: Clocks({}))
+    reward: dict[str, RewardLine] = Field(default_factory=dict)
     host: dict[str, Any] = Field(default_factory=dict)
     host_session: dict[str, Any] | None = None
     ended_at: AwareDatetime | None = None
@@ -144,7 +142,7 @@ class Session(VersionedFile):
         """Parse a session YAML.
 
         Raises:
-            SchemaVersionError: not ``msw.session`` 3.x (a v2 session has no
+            RegistryError: not ``msw.session`` 3.x (a v2 session has no
                 declaration and goes to the v2 era reader).
             pydantic.ValidationError: the file does not match the model.
         """

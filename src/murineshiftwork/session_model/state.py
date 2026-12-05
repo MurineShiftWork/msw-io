@@ -23,7 +23,7 @@ from typing import Any, Literal, Self
 
 from pydantic import AwareDatetime, Field, field_validator
 
-from murineshiftwork.session_model._standins import SCHEMA_VERSIONS
+from murineshiftwork.components import register
 from murineshiftwork.session_model.base import (
     DataModel,
     UuidStr,
@@ -44,6 +44,7 @@ class StateTarget(DataModel):
     id: str | None = None
 
 
+@register
 class StateUpdate(VersionedFile):
     """One state change made by a run.
 
@@ -64,10 +65,8 @@ class StateUpdate(VersionedFile):
             already applied.
     """
 
-    MODEL = "msw.state_updates"
-
     model: Literal["msw.state_updates"] = "msw.state_updates"
-    schema_version: str = SCHEMA_VERSIONS["msw.state_updates"]
+    schema_version: str = "1.0"
     run_id: UuidStr
     seq: int = Field(ge=0)
     at: AwareDatetime
@@ -106,7 +105,7 @@ def read_state_text(text: str) -> list[StateUpdate]:
 
     Raises:
         ValueError: ``seq`` not 0, 1, 2, ... or more than one ``run_id``.
-        SchemaVersionError: a line is not ``msw.state_updates`` 1.x.
+        RegistryError: a line is not ``msw.state_updates`` 1.x.
     """
     updates = [StateUpdate.from_line(line) for line in text.split("\n")[:-1] if line]
     for i, update in enumerate(updates):

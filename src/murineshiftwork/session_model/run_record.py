@@ -18,8 +18,8 @@ from typing import Any, Literal, Self
 
 from pydantic import AwareDatetime, Field, model_validator
 
+from murineshiftwork.components import register
 from murineshiftwork.config import ResolvedRun, canonical_json
-from murineshiftwork.session_model._standins import SCHEMA_VERSIONS
 from murineshiftwork.session_model.base import (
     DataModel,
     UuidStr,
@@ -61,13 +61,12 @@ class RunRequest(DataModel):
     group: dict[str, Any] | None = None
 
 
+@register
 class RunRecord(VersionedFile):
     """``run.json``: the request and the resolved run, verbatim."""
 
-    MODEL = "msw.run"
-
     model: Literal["msw.run"] = "msw.run"
-    schema_version: str = SCHEMA_VERSIONS["msw.run"]
+    schema_version: str = "1.0"
     request: RunRequest
     resolved: ResolvedRun
 
@@ -94,7 +93,7 @@ class RunRecord(VersionedFile):
         """Parse ``run.json``, by default checking the resolved run's content hash.
 
         Raises:
-            SchemaVersionError: not ``msw.run`` 1.x.
+            RegistryError: not ``msw.run`` 1.x.
             ContentHashError: ``verify`` is true and the payload hash does not match.
             pydantic.ValidationError: the file does not match the model.
         """
@@ -104,6 +103,7 @@ class RunRecord(VersionedFile):
         return record
 
 
+@register
 class BoundRecord(VersionedFile):
     """``bound.json``: what bind derived for one run on the executing host.
 
@@ -124,10 +124,8 @@ class BoundRecord(VersionedFile):
             hashed settings.
     """
 
-    MODEL = "msw.bound_run"
-
     model: Literal["msw.bound_run"] = "msw.bound_run"
-    schema_version: str = SCHEMA_VERSIONS["msw.bound_run"]
+    schema_version: str = "1.0"
     run_id: UuidStr
     payload_sha256: str
     bound_at: AwareDatetime
@@ -154,7 +152,7 @@ class BoundRecord(VersionedFile):
         """Parse ``bound.json``.
 
         Raises:
-            SchemaVersionError: not ``msw.bound_run`` 1.x.
+            RegistryError: not ``msw.bound_run`` 1.x.
             pydantic.ValidationError: the file does not match the model.
         """
         return cls.from_data(loads_strict(text))

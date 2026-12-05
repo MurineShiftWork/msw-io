@@ -5,8 +5,9 @@ validators refuse what JSON cannot carry instead of encoding it: NaN and infinit
 floats, tuples and sets, and mapping keys that are not strings. A writer that holds
 such values (a raw hardware export) converts them first with ``strict_json``.
 
-Unknown fields are kept (``extra="allow"``): a newer writer's minor version adds
-optional fields, and an older reader passes them through instead of dropping them.
+Models build on the shared components: frozen, unknown keys refused when writing, kept
+when reading (a newer writer's minor version adds optional fields, and an older reader
+passes them through instead of dropping them).
 """
 
 from __future__ import annotations
@@ -15,14 +16,19 @@ import json
 import math
 from collections.abc import Mapping
 from datetime import date, datetime
-from typing import Annotated, Any, ClassVar, Self
+from typing import Annotated, Any, Final, Self
 from uuid import UUID
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, model_validator
+from pydantic import AfterValidator, BaseModel, model_validator
 
-from murineshiftwork.session_model._standins import (
-    SchemaVersionError,
-    check_schema_version,
+from murineshiftwork.components import (
+    KEEP_UNKNOWN,
+    Component,
+    RegistryError,
+    SchemaVersion,
+    VersionedModel,
+    declaration_of,
+    read_declaration,
 )
 
 
@@ -103,10 +109,9 @@ UuidStr = Annotated[str, AfterValidator(_check_uuid)]
 """A UUID kept as its string form, checked to parse."""
 
 
-class DataModel(BaseModel):
-    """Base of every block: unknown fields kept, no NaN in typed float fields."""
-
-    model_config = ConfigDict(extra="allow", allow_inf_nan=False)
+class DataModel(Component):
+    """Base of every block: frozen, strict JSON, unknown keys refused unless the
+    validation context keeps them (``KEEP_UNKNOWN``, as the ``from_*`` readers do)."""
 
 
 class StrictJsonModel(DataModel):
@@ -119,49 +124,50 @@ class StrictJsonModel(DataModel):
         return data
 
 
-class VersionedFile(StrictJsonModel):
+READ_CONTEXT: Final = {KEEP_UNKNOWN: True}
+"""Validation context of the readers: fields of a newer minor version are kept."""
+
+
+class VersionedFile(StrictJsonModel, VersionedModel):
     """A file or line that declares its model and schema version.
 
-    Subclasses set ``model`` to a literal with the file model's name and default
-    ``schema_version`` to the version written. Reading accepts any minor of the
-    same major (see ``check_schema_version``).
+    Subclasses declare ``model`` as a ``Literal`` with its default and default
+    ``schema_version`` to the version written, and are registered in the shared
+    model registry. Reading accepts any minor of the same major.
     """
-
-    MODEL: ClassVar[str]
-
-    model: str
-    schema_version: str
-
-    @model_validator(mode="after")
-    def _check_declaration(self) -> Self:
-        check_schema_version(self.model, self.schema_version)
-        return self
 
     @classmethod
     def check_declaration(cls, data: Any) -> None:
         """Check the ``model`` and ``schema_version`` of raw data before validating it.
 
         Raises:
-            SchemaVersionError: not this model, or another major version.
+            RegistryError: no declaration, another model, or another major version.
+            ValueError: a malformed ``schema_version``.
         """
         if not isinstance(data, Mapping):
-            raise SchemaVersionError(f"{cls.MODEL}: expected a mapping")
-        if data.get("model") != cls.MODEL:
-            raise SchemaVersionError(
-                f"expected model {cls.MODEL!r}, got {data.get('model')!r}"
+            raise RegistryError(f"{cls.__name__}: expected a mapping")
+        declared = read_declaration(data)
+        own_model, own_version = declaration_of(cls)
+        if declared is None:
+            raise RegistryError(f"data declares no model; expected {own_model!r}")
+        model, version = declared
+        if model != own_model:
+            raise RegistryError(f"expected model {own_model!r}, got {model!r}")
+        if SchemaVersion.parse(version).major != own_version.major:
+            raise RegistryError(
+                f"{own_model} schema_version {version} is not major {own_version.major}"
             )
-        check_schema_version(cls.MODEL, data.get("schema_version", ""))
 
     @classmethod
     def from_data(cls, data: Any) -> Self:
-        """Validate parsed data after checking its declaration.
+        """Validate parsed data after checking its declaration; unknown fields kept.
 
         Raises:
-            SchemaVersionError: not this model, or another major version.
+            RegistryError: not this model, or another major version.
             pydantic.ValidationError: the data does not match the model.
         """
         cls.check_declaration(data)
-        return cls.model_validate(data)
+        return cls.model_validate(data, context=READ_CONTEXT)
 
     def to_data(self) -> dict[str, Any]:
         """Return the model as plain JSON data, every declared field present."""
