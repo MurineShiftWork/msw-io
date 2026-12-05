@@ -43,6 +43,7 @@ from pydantic import (
     model_validator,
 )
 
+from murineshiftwork.components import RewardLine, ValveCalibration
 from murineshiftwork.config.ids import EntityKind, check_entity_id, check_subject_key
 
 SCHEMA_VERSION: Final = 3
@@ -147,46 +148,20 @@ class Device(BaseModel):
     port_by_path: str | None = None
 
 
-# TODO(components): CalibrationPoint, Calibration and PortReward stand in for the
-# shared valve-calibration and reward components; replace them with those types
-# once they exist, keeping the field names.
-
-
-class CalibrationPoint(_Strict):
-    """One measured point: opening the valve for ``open_s`` delivers ``volume_ul``."""
-
-    open_s: Annotated[float, Field(gt=0)]
-    volume_ul: Annotated[float, Field(ge=0)]
-
-
-class Calibration(_Strict):
-    """A valve calibration: when it was measured and the measured points."""
-
-    updated: IsoTimestamp | None = None
-    points: list[CalibrationPoint] = Field(default_factory=list)
-
-
 class Valve(_Strict):
     """One valve of a box; without a calibration it cannot deliver a set volume."""
 
-    calibration: Calibration | None = None
+    calibration: ValveCalibration | None = None
 
 
 LIQUID: Final = "liquid"
 """The reward modality delivered through a valve, which must then be calibrated."""
 
 
-class PortReward(_Strict):
-    """What a port delivers; a ``liquid`` reward needs a calibrated valve."""
-
-    modality: str
-    substance: str | None = None
-
-
 class Port(_Strict):
-    """One port of a box; ``reward`` is set when the port delivers a reward."""
+    """One port of a box; ``reward`` is the line it delivers, when it delivers one."""
 
-    reward: PortReward | None = None
+    reward: RewardLine | None = None
 
 
 class Box(_Strict):
@@ -200,14 +175,13 @@ class Box(_Strict):
     pulsepal: dict[PortNumber, str] = Field(default_factory=dict)
 
     def uncalibrated_rewarded_ports(self) -> list[int]:
-        """Return the liquid-reward ports whose valve has no calibration points."""
+        """Return the liquid-reward ports whose valve has no calibration."""
         out = []
         for number, port in sorted(self.ports.items()):
             if port.reward is None or port.reward.modality != LIQUID:
                 continue
             valve = self.valves.get(number)
-            calibration = valve.calibration if valve else None
-            if calibration is None or not calibration.points:
+            if valve is None or valve.calibration is None:
                 out.append(number)
         return out
 

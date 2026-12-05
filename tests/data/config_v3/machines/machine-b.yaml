@@ -33,13 +33,13 @@ machines:
           3: {reward: {modality: liquid, substance: water}}
         lick_sensors: {left: Port1In, right: Port3In}
         valves:
-          1: {calibration: {updated: 2025-08-07T10:11:56, points: [{open_s: 0.01, volume_ul: 0.55}, {open_s: 0.046, volume_ul: 1.425}, {open_s: 0.082, volume_ul: 1.925}]}}
-          3: {calibration: {updated: 2025-08-07T10:11:56, points: [{open_s: 0.01, volume_ul: 0.675}, {open_s: 0.046, volume_ul: 1.575}, {open_s: 0.082, volume_ul: 2.125}]}}
+          1: {calibration: {substance: water, measured_at: 2025-08-07T10:11:56Z, provenance: {source: migrated}, points: [{open_s: 0.01, volume_ul: 0.55}, {open_s: 0.046, volume_ul: 1.425}, {open_s: 0.082, volume_ul: 1.925}]}}
+          3: {calibration: {substance: water, measured_at: 2025-08-07T10:11:56Z, provenance: {source: migrated}, points: [{open_s: 0.01, volume_ul: 0.675}, {open_s: 0.046, volume_ul: 1.575}, {open_s: 0.082, volume_ul: 2.125}]}}
       box-d:
         ports:
           1: {reward: {modality: liquid, substance: water}}
           3: {reward: {modality: liquid, substance: water}}
         lick_sensors: {left: Port1In, right: Port3In}
         valves:
-          1: {calibration: {updated: 2026-11-10, points: [{open_s: 0.01, volume_ul: 0.5}, {open_s: 0.082, volume_ul: 1.9}]}}
-          3: {calibration: {updated: 2026-11-10, points: [{open_s: 0.01, volume_ul: 0.6}, {open_s: 0.082, volume_ul: 2.0}]}}
+          1: {calibration: {substance: water, measured_at: 2026-11-10T00:00:00Z, provenance: {source: migrated}, points: [{open_s: 0.01, volume_ul: 0.5}, {open_s: 0.082, volume_ul: 1.9}]}}
+          3: {calibration: {substance: water, measured_at: 2026-11-10T00:00:00Z, provenance: {source: migrated}, points: [{open_s: 0.01, volume_ul: 0.6}, {open_s: 0.082, volume_ul: 2.0}]}}

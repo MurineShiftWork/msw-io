@@ -167,7 +167,6 @@ def box_a_override(tmp_path: Path, body: str) -> Path:
     "body",
     [
         "        valves: {6: <inherit>}\n",
-        "        valves: {6: {calibration: {points: []}}}\n",
         "        valves: {6: {calibration: null}}\n",
     ],
 )
@@ -175,6 +174,12 @@ def test_rewarded_port_without_calibrated_valve_is_refused(tmp_path, body):
     loaded = load_config(TREE, [box_a_override(tmp_path, body)])
     with pytest.raises(RequirementError, match=r"box 'box-a'.*ports \[6\]"):
         run_of(loaded, "setup-a", S1, "task_a")
+
+
+def test_calibration_without_points_is_refused(tmp_path):
+    body = "        valves: {6: {calibration: {points: []}}}\n"
+    with pytest.raises(ConfigValidationError, match="points"):
+        load_config(TREE, [box_a_override(tmp_path, body)])
 
 
 def test_port_without_a_liquid_reward_needs_no_valve(tmp_path):

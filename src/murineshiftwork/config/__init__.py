@@ -13,7 +13,7 @@ Typical use::
 Three rules hold throughout:
 
 - Authored config files are strict (strict YAML, unknown keys refused); the
-  resolved payload is tolerant within its major ``payload_version``.
+  resolved payload is tolerant within its major ``schema_version``.
 - A resolved run is immutable once hashed, and shares nothing with the config.
 - The host file is applied when a run is bound on the executing host, never when it
   is resolved; nothing here reads it, touches hardware, or reads secret values.
@@ -42,14 +42,11 @@ from murineshiftwork.config.models import (
     SCHEMA_VERSION,
     SECTIONS,
     Box,
-    Calibration,
-    CalibrationPoint,
     ConfigDocument,
     Device,
     Identity,
     Machine,
     Port,
-    PortReward,
     Settings,
     Setup,
     Subject,
@@ -92,8 +89,6 @@ __all__ = [
     "SCHEMA_VERSION",
     "SECTIONS",
     "Box",
-    "Calibration",
-    "CalibrationPoint",
     "ConfigDocument",
     "ConfigError",
     "ConfigSyntaxError",
@@ -110,7 +105,6 @@ __all__ = [
     "Machine",
     "PayloadVersionError",
     "Port",
-    "PortReward",
     "RequirementError",
     "ResolvedMachine",
     "ResolvedRun",

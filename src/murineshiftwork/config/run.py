@@ -13,7 +13,9 @@ mutable with the loaded config and cannot change after its hash is taken.
 
 **Versioned and tolerant.** Authored config files refuse unknown keys; the payload
 does not, because it travels between hosts that may run different releases. It
-carries ``payload_version`` (``major.minor``) and ``features``, the optional
+declares ``model: msw.resolved_run`` and its ``schema_version`` (``major.minor``,
+registered in the model registry), the config schema it was resolved from
+(``config_schema_version``) and ``features``, the optional
 behaviour it depends on. A reader accepts a payload of its own major version, keeps
 fields it does not know verbatim, and refuses a payload of another major version or
 one that names a feature it does not know. Adding a field or a feature is a minor
@@ -24,7 +26,8 @@ fields in :data:`HASH_SCOPE`: settings, the entities (``uses``, ``devices``,
 ``boxes``), the task with its version, the mode, ``requires``, the package versions
 and the level-0 defaults hash. Everything that describes one resolution rather than
 what runs is outside it: ``run_id`` and the request placeholders, ``source``,
-``resolved_by``, ``provenance``; so are the subject, its identity and state, the
+``resolved_by``, ``provenance``; so are the subject, its identity, state and
+``state_revision``, the
 setup and machine names, and the machine's ``os``, ``paths`` and ``services``, which
 are host facts the executing host may override at bind. Two sessions with the same
 hash ran the same config, whatever the file layout, host or time of resolution.
@@ -38,6 +41,7 @@ from typing import Annotated, Any, Final, Literal
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
+from murineshiftwork.components.registry import register
 from murineshiftwork.config.canonical import sha256_hex
 from murineshiftwork.config.errors import (
     ConfigError,
@@ -62,8 +66,11 @@ LEVELS: tuple[Level, ...] = (
     "run",
 )
 
+RESOLVED_RUN_MODEL: Final = "msw.resolved_run"
+"""The registry name of the payload model."""
+
 PAYLOAD_VERSION: Final = "1.0"
-"""The payload format this package writes (``major.minor``)."""
+"""The payload's ``schema_version`` this package writes (``major.minor``)."""
 
 KNOWN_FEATURES: Final[frozenset[str]] = frozenset()
 """Optional payload features this reader understands."""
@@ -156,13 +163,15 @@ class ResolvedMachine(_Wire):
     services: FrozenMap = Field(default_factory=FrozenDict)
 
 
+@register
 class ResolvedRun(_Wire):
     """One resolved run, ready to be sent to the host that executes it.
 
     Attributes:
-        payload_version: payload format, ``major.minor``.
+        model: ``msw.resolved_run``.
+        schema_version: payload schema version, ``major.minor``.
         features: optional behaviour this payload needs the reader to understand.
-        schema_version: config schema version the run was resolved from.
+        config_schema_version: config schema version the run was resolved from.
         kind: the kind of run (only ``session`` resolves today).
         run_id: the request's run id; the session's ``session_uuid``.
         container, parent_run_id, group: the request's placeholders.
@@ -180,6 +189,9 @@ class ResolvedRun(_Wire):
         settings: resolved settings; shared keys plain, the running task's keys
             under ``tasks.<task>`` (no other task's block).
         state: the subject's state for the running task.
+        state_revision: sha256 of the canonical JSON of the subject's whole state
+            branch as resolved; a later state update compares it to detect that
+            the state changed in between.
         identity: the subject's identity.
         secrets_required: names of the secrets the executing host must supply;
             each appears in the payload as ``{"secret": name}``.
@@ -190,9 +202,10 @@ class ResolvedRun(_Wire):
         payload_sha256: sha256 of the canonical JSON of :data:`HASH_SCOPE`.
     """
 
-    payload_version: str = PAYLOAD_VERSION
+    model: Literal["msw.resolved_run"] = RESOLVED_RUN_MODEL
+    schema_version: str = PAYLOAD_VERSION
     features: tuple[str, ...] = ()
-    schema_version: Literal[3] = SCHEMA_VERSION
+    config_schema_version: Literal[3] = SCHEMA_VERSION
     kind: RunKind = "session"
     run_id: RunId
     container: ContainerRef | None = None
@@ -211,6 +224,7 @@ class ResolvedRun(_Wire):
     boxes: FrozenMap = Field(default_factory=FrozenDict)
     settings: FrozenMap = Field(default_factory=FrozenDict)
     state: FrozenMap = Field(default_factory=FrozenDict)
+    state_revision: str | None = None
     identity: FrozenMap = Field(default_factory=FrozenDict)
     secrets_required: tuple[str, ...] = ()
     provenance: Annotated[dict[str, Source], AfterValidator(FrozenDict)] = Field(
@@ -249,8 +263,8 @@ class ResolvedRun(_Wire):
         not know are covered as the sender hashed them.
 
         Raises:
-            PayloadVersionError: for another major ``payload_version``, or a
-                feature this reader does not know.
+            PayloadVersionError: for another model or major ``schema_version``,
+                or a feature this reader does not know.
             SchemaVersionError: when the payload is not config schema version 3.
             ContentHashError: when ``verify`` is true and the hash does not match.
             ConfigError: for text that is not one JSON object, or has duplicate
@@ -268,20 +282,25 @@ def check_payload_version(data: Mapping[str, Any]) -> None:
     """Check that a payload (as JSON data) can be read by this package.
 
     Raises:
-        PayloadVersionError: for a missing or malformed ``payload_version``,
-            another major version, or a feature this reader does not know.
-        SchemaVersionError: when ``schema_version`` is not the integer 3.
+        PayloadVersionError: for another ``model``, a missing or malformed
+            ``schema_version``, another major version, or a feature this reader
+            does not know.
+        SchemaVersionError: when ``config_schema_version`` is not the integer 3.
     """
-    version = data.get("payload_version")
+    if data.get("model") != RESOLVED_RUN_MODEL:
+        raise PayloadVersionError(
+            f"payload model is {data.get('model')!r}, expected {RESOLVED_RUN_MODEL!r}"
+        )
+    version = data.get("schema_version")
     major = PAYLOAD_VERSION.split(".")[0]
     parts = version.split(".") if isinstance(version, str) else []
     if len(parts) != 2 or not all(p.isdigit() for p in parts):
         raise PayloadVersionError(
-            f"payload_version must be 'major.minor', found {version!r}"
+            f"payload schema_version must be 'major.minor', found {version!r}"
         )
     if parts[0] != major:
         raise PayloadVersionError(
-            f"payload_version {version} is not readable here: this reader reads "
+            f"payload schema_version {version} is not readable here: this reader reads "
             f"major version {major} ({PAYLOAD_VERSION})"
         )
     features = data.get("features", [])
@@ -292,10 +311,10 @@ def check_payload_version(data: Mapping[str, Any]) -> None:
         raise PayloadVersionError(
             f"payload needs features this reader does not know: {unknown}"
         )
-    schema = data.get("schema_version")
+    schema = data.get("config_schema_version")
     if type(schema) is not int or schema != SCHEMA_VERSION:
         raise SchemaVersionError(
-            f"resolved run has schema_version {schema!r}, this reader reads "
+            f"resolved run has config_schema_version {schema!r}, this reader reads "
             f"{SCHEMA_VERSION} only"
         )
 

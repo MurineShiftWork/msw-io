@@ -338,6 +338,7 @@ def resolve(
         boxes=boxes,
         settings=settings,
         state=to_jsonable(subject_cfg.state.tasks.get(task, {})),
+        state_revision=sha256_hex(subject_cfg.state.model_dump(mode="json")),
         identity=subject_cfg.identity.model_dump(mode="json", exclude_unset=True),
         secrets_required=tuple(secrets),
         provenance={to_pointer(k): v for k, v in sorted(provenance.items())},

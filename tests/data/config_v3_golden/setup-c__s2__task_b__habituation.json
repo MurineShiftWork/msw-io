@@ -1,7 +1,8 @@
 {
-  "payload_version": "1.0",
+  "model": "msw.resolved_run",
+  "schema_version": "1.0",
   "features": [],
-  "schema_version": 3,
+  "config_schema_version": 3,
   "kind": "session",
   "run_id": "00000000-0000-4000-8000-000000000001",
   "container": null,
@@ -143,7 +144,8 @@
       "valves": {
         "1": {
           "calibration": {
-            "updated": "2025-08-07T10:11:56",
+            "substance": "water",
+            "measured_at": "2025-08-07T10:11:56Z",
             "points": [
               {
                 "open_s": 0.01,
@@ -157,12 +159,16 @@
                 "open_s": 0.082,
                 "volume_ul": 1.925
               }
-            ]
+            ],
+            "provenance": {
+              "source": "migrated"
+            }
           }
         },
         "3": {
           "calibration": {
-            "updated": "2025-08-07T10:11:56",
+            "substance": "water",
+            "measured_at": "2025-08-07T10:11:56Z",
             "points": [
               {
                 "open_s": 0.01,
@@ -176,7 +182,10 @@
                 "open_s": 0.082,
                 "volume_ul": 2.125
               }
-            ]
+            ],
+            "provenance": {
+              "source": "migrated"
+            }
           }
         }
       },
@@ -245,6 +254,7 @@
     }
   },
   "state": {},
+  "state_revision": "c69a77cccb6699e6265e3d74409ad48bb3ac76bbbba1bdcce10fdad8bf8c36a1",
   "identity": {
     "registered": "2026-11-02",
     "project": "proj-b",
@@ -285,11 +295,23 @@
       "level": "machine",
       "file": "machines/machine-b.yaml"
     },
+    "/boxes/box-c/valves/1/calibration/measured_at": {
+      "level": "machine",
+      "file": "machines/machine-b.yaml"
+    },
     "/boxes/box-c/valves/1/calibration/points": {
       "level": "machine",
       "file": "machines/machine-b.yaml"
     },
-    "/boxes/box-c/valves/1/calibration/updated": {
+    "/boxes/box-c/valves/1/calibration/provenance/source": {
+      "level": "machine",
+      "file": "machines/machine-b.yaml"
+    },
+    "/boxes/box-c/valves/1/calibration/substance": {
+      "level": "machine",
+      "file": "machines/machine-b.yaml"
+    },
+    "/boxes/box-c/valves/3/calibration/measured_at": {
       "level": "machine",
       "file": "machines/machine-b.yaml"
     },
@@ -297,7 +319,11 @@
       "level": "machine",
       "file": "machines/machine-b.yaml"
     },
-    "/boxes/box-c/valves/3/calibration/updated": {
+    "/boxes/box-c/valves/3/calibration/provenance/source": {
+      "level": "machine",
+      "file": "machines/machine-b.yaml"
+    },
+    "/boxes/box-c/valves/3/calibration/substance": {
       "level": "machine",
       "file": "machines/machine-b.yaml"
     },
@@ -571,5 +597,5 @@
     "task-package": "1.0.0"
   },
   "defaults_sha256": "c446f6e5f54c11d0b441480b3a4a0834bbef4b4f1d26152bbf74e04bff58ede0",
-  "payload_sha256": "2cdf8bb12f1a77a94859c510c5196e0d5b15ecd6324420eb4f51dfc360a2f35e"
+  "payload_sha256": "d6ecd25af5a9d952eba21bd43c6a971d7c9a5b74e628fb3611daaf902a5edad4"
 }

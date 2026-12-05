@@ -99,13 +99,15 @@ def test_json_and_yaml_round_trip(config):
 
 def test_payload_records_version_and_features(run):
     data = json.loads(run.to_json())
-    assert data["payload_version"] == PAYLOAD_VERSION == "1.0"
+    assert data["model"] == "msw.resolved_run"
+    assert data["schema_version"] == PAYLOAD_VERSION == "1.0"
+    assert data["config_schema_version"] == 3
     assert data["features"] == []
 
 
 def test_same_major_payload_with_unknown_keys_loads_and_keeps_them(run):
     data = json.loads(run.to_json())
-    data["payload_version"] = "1.7"
+    data["schema_version"] = "1.7"
     data["dispatched_by"] = {"server": "s1"}
     data["machine"]["agent"] = {"port": 1}
     run2 = ResolvedRun.from_json(json.dumps(data))
@@ -118,7 +120,7 @@ def test_same_major_payload_with_unknown_keys_loads_and_keeps_them(run):
 
 def test_unknown_hashed_keys_from_a_newer_writer_verify_over_the_raw_json(run):
     data = json.loads(run.to_json())
-    data["payload_version"] = "1.3"
+    data["schema_version"] = "1.3"
     data["settings"]["new_key"] = 1
     data["payload_sha256"] = "0" * 64
     with pytest.raises(ContentHashError):
@@ -132,9 +134,42 @@ def test_unknown_hashed_keys_from_a_newer_writer_verify_over_the_raw_json(run):
 @pytest.mark.parametrize("version", ["2.0", "0.9", "1", "1.0.0", 1.0, None])
 def test_payload_of_another_major_version_is_refused(run, version):
     data = json.loads(run.to_json())
-    data["payload_version"] = version
+    data["schema_version"] = version
     with pytest.raises(PayloadVersionError):
         ResolvedRun.from_json(json.dumps(data))
+
+
+def test_payload_of_another_model_is_refused(run):
+    data = json.loads(run.to_json())
+    data["model"] = "msw.session"
+    with pytest.raises(PayloadVersionError, match="model"):
+        ResolvedRun.from_json(json.dumps(data))
+
+
+def test_resolved_run_is_registered(run):
+    from murineshiftwork.components import REGISTRY, RegistryError
+
+    assert REGISTRY.lookup("msw.resolved_run", "1.4") is ResolvedRun
+    loaded = REGISTRY.load(json.loads(run.to_json()))
+    assert loaded == run
+    assert issubclass(SchemaVersionError, RegistryError)
+
+
+def test_state_revision_tracks_the_subject_state(config, run):
+    assert run.state_revision and len(run.state_revision) == 64
+    doc = config.document.model_copy(deep=True)
+    doc.subjects[S1].state.tasks["other"] = {"level": 1}
+    from config_v3_support import PACKAGE_DEFAULTS, PACKAGES
+
+    other = resolve(
+        doc,
+        request("setup-a", S1, "task_a"),
+        package_defaults=PACKAGE_DEFAULTS["task_a"],
+        task_version=3,
+        package_versions=PACKAGES,
+    )
+    assert other.state_revision != run.state_revision
+    assert other.payload_sha256 == run.payload_sha256
 
 
 def test_payload_needing_an_unknown_feature_is_refused(run):
@@ -147,7 +182,7 @@ def test_payload_needing_an_unknown_feature_is_refused(run):
 @pytest.mark.parametrize("schema", [2, 3.0, "3", True])
 def test_payload_of_another_schema_version_is_refused(run, schema):
     data = json.loads(run.to_json())
-    data["schema_version"] = schema
+    data["config_schema_version"] = schema
     with pytest.raises(SchemaVersionError):
         ResolvedRun.from_json(json.dumps(data))
 

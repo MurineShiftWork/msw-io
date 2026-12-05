@@ -1,7 +1,8 @@
 {
-  "payload_version": "1.0",
+  "model": "msw.resolved_run",
+  "schema_version": "1.0",
   "features": [],
-  "schema_version": 3,
+  "config_schema_version": 3,
   "kind": "session",
   "run_id": "00000000-0000-4000-8000-000000000001",
   "container": null,
@@ -104,7 +105,8 @@
       "valves": {
         "2": {
           "calibration": {
-            "updated": "2026-06-04T14:16:30",
+            "substance": "water",
+            "measured_at": "2026-06-04T14:16:30Z",
             "points": [
               {
                 "open_s": 0.0114,
@@ -118,12 +120,16 @@
                 "open_s": 0.15,
                 "volume_ul": 13.142
               }
-            ]
+            ],
+            "provenance": {
+              "source": "migrated"
+            }
           }
         },
         "1": {
           "calibration": {
-            "updated": "2026-06-04T14:22:59",
+            "substance": "water",
+            "measured_at": "2026-06-04T14:22:59Z",
             "points": [
               {
                 "open_s": 0.0122,
@@ -137,12 +143,16 @@
                 "open_s": 0.15,
                 "volume_ul": 12.25
               }
-            ]
+            ],
+            "provenance": {
+              "source": "migrated"
+            }
           }
         },
         "6": {
           "calibration": {
-            "updated": "2026-06-04T14:22:59",
+            "substance": "water",
+            "measured_at": "2026-06-04T14:22:59Z",
             "points": [
               {
                 "open_s": 0.0122,
@@ -156,12 +166,16 @@
                 "open_s": 0.15,
                 "volume_ul": 12.25
               }
-            ]
+            ],
+            "provenance": {
+              "source": "migrated"
+            }
           }
         },
         "3": {
           "calibration": {
-            "updated": "2026-06-04T14:37:17",
+            "substance": "water",
+            "measured_at": "2026-06-04T14:37:17Z",
             "points": [
               {
                 "open_s": 0.0123,
@@ -175,12 +189,16 @@
                 "open_s": 0.15,
                 "volume_ul": 12.154
               }
-            ]
+            ],
+            "provenance": {
+              "source": "migrated"
+            }
           }
         },
         "7": {
           "calibration": {
-            "updated": "2026-06-04T14:43:38",
+            "substance": "water",
+            "measured_at": "2026-06-04T14:43:38Z",
             "points": [
               {
                 "open_s": 0.0111,
@@ -194,7 +212,10 @@
                 "open_s": 0.15,
                 "volume_ul": 13.528
               }
-            ]
+            ],
+            "provenance": {
+              "source": "migrated"
+            }
           }
         }
       }
@@ -249,6 +270,7 @@
       "updated": "2026-10-16T16:59:47"
     }
   },
+  "state_revision": "b2e63f6de12536986b2ca16909375a9602c87edb5a10e49d3314c7c6f8439ca9",
   "identity": {
     "registered": "2026-08-19T14:10:11",
     "project": "proj-a",
@@ -303,11 +325,23 @@
       "level": "machine",
       "file": "machines/machine-a.yaml"
     },
+    "/boxes/box-a/valves/1/calibration/measured_at": {
+      "level": "machine",
+      "file": "machines/machine-a.yaml"
+    },
     "/boxes/box-a/valves/1/calibration/points": {
       "level": "machine",
       "file": "machines/machine-a.yaml"
     },
-    "/boxes/box-a/valves/1/calibration/updated": {
+    "/boxes/box-a/valves/1/calibration/provenance/source": {
+      "level": "machine",
+      "file": "machines/machine-a.yaml"
+    },
+    "/boxes/box-a/valves/1/calibration/substance": {
+      "level": "machine",
+      "file": "machines/machine-a.yaml"
+    },
+    "/boxes/box-a/valves/2/calibration/measured_at": {
       "level": "machine",
       "file": "machines/machine-a.yaml"
     },
@@ -315,7 +349,15 @@
       "level": "machine",
       "file": "machines/machine-a.yaml"
     },
-    "/boxes/box-a/valves/2/calibration/updated": {
+    "/boxes/box-a/valves/2/calibration/provenance/source": {
+      "level": "machine",
+      "file": "machines/machine-a.yaml"
+    },
+    "/boxes/box-a/valves/2/calibration/substance": {
+      "level": "machine",
+      "file": "machines/machine-a.yaml"
+    },
+    "/boxes/box-a/valves/3/calibration/measured_at": {
       "level": "machine",
       "file": "machines/machine-a.yaml"
     },
@@ -323,7 +365,15 @@
       "level": "machine",
       "file": "machines/machine-a.yaml"
     },
-    "/boxes/box-a/valves/3/calibration/updated": {
+    "/boxes/box-a/valves/3/calibration/provenance/source": {
+      "level": "machine",
+      "file": "machines/machine-a.yaml"
+    },
+    "/boxes/box-a/valves/3/calibration/substance": {
+      "level": "machine",
+      "file": "machines/machine-a.yaml"
+    },
+    "/boxes/box-a/valves/6/calibration/measured_at": {
       "level": "machine",
       "file": "machines/machine-a.yaml"
     },
@@ -331,7 +381,15 @@
       "level": "machine",
       "file": "machines/machine-a.yaml"
     },
-    "/boxes/box-a/valves/6/calibration/updated": {
+    "/boxes/box-a/valves/6/calibration/provenance/source": {
+      "level": "machine",
+      "file": "machines/machine-a.yaml"
+    },
+    "/boxes/box-a/valves/6/calibration/substance": {
+      "level": "machine",
+      "file": "machines/machine-a.yaml"
+    },
+    "/boxes/box-a/valves/7/calibration/measured_at": {
       "level": "machine",
       "file": "machines/machine-a.yaml"
     },
@@ -339,7 +397,11 @@
       "level": "machine",
       "file": "machines/machine-a.yaml"
     },
-    "/boxes/box-a/valves/7/calibration/updated": {
+    "/boxes/box-a/valves/7/calibration/provenance/source": {
+      "level": "machine",
+      "file": "machines/machine-a.yaml"
+    },
+    "/boxes/box-a/valves/7/calibration/substance": {
       "level": "machine",
       "file": "machines/machine-a.yaml"
     },
@@ -493,5 +555,5 @@
     "task-package": "1.0.0"
   },
   "defaults_sha256": "1b9548b3901754d16df441d958ea667635fae89103fab84206f7bce25f07c9fc",
-  "payload_sha256": "09fe7e5653bb3309b7b47db459e8ca831dadcd82afbb1f60cdf876c71a99732e"
+  "payload_sha256": "6e9aaee3c121d3d454318794c3c0b6ba0cb70ffdfdcea992427de612ac5f54c5"
 }
