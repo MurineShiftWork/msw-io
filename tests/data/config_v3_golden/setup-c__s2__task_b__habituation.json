@@ -1,0 +1,601 @@
+{
+  "model": "msw.resolved_run",
+  "schema_version": "1.0",
+  "features": [],
+  "config_schema_version": 3,
+  "kind": "session",
+  "run_id": "00000000-0000-4000-8000-000000000001",
+  "container": null,
+  "parent_run_id": null,
+  "group": null,
+  "source": {
+    "kind": "dir",
+    "id": null,
+    "revision": "rev-1",
+    "dirty": null
+  },
+  "resolved_by": "local",
+  "machine": {
+    "name": "machine-b",
+    "id": "mch-b0000001",
+    "os": "linux",
+    "paths": {
+      "config_dir": "/data/configs",
+      "data_dir": "/data/sessions"
+    },
+    "services": {
+      "openephys": {
+        "url": "http://openephys.example.invalid"
+      },
+      "logagent": {
+        "url": "http://logagent.example.invalid",
+        "token": {
+          "secret": "logagent_token"
+        }
+      }
+    }
+  },
+  "setup": {
+    "name": "setup-c",
+    "id": "stp-b0000001"
+  },
+  "subject": {
+    "name": "prj002_m0002",
+    "id": null
+  },
+  "task": {
+    "name": "task_b",
+    "version": 2
+  },
+  "mode": "habituation",
+  "requires": [
+    "bpod",
+    "box",
+    "cameras"
+  ],
+  "uses": {
+    "bpod": "bpod-1",
+    "box": "box-c",
+    "stage": "stage-1",
+    "scale": "scale-1",
+    "sound": "speaker-1",
+    "cameras": "cams-1"
+  },
+  "devices": {
+    "bpod-1": {
+      "id": "dev-b0000011",
+      "type": "bpod",
+      "port_by_path": "pci-0000-usb-0:1.1:1.0"
+    },
+    "stage-1": {
+      "type": "stage_tower",
+      "port_by_path": "pci-0000-usb-0:1.2:1.0-port0",
+      "axes": {
+        "x": {
+          "id": 11,
+          "position_min": 94,
+          "position_max": 667
+        },
+        "y": {
+          "id": 12,
+          "position_min": 430,
+          "position_max": 930
+        },
+        "z": {
+          "id": 13,
+          "position_min": 235,
+          "position_max": 510
+        }
+      },
+      "known_positions": {
+        "back": {
+          "y": {
+            "position_raw": 850
+          }
+        }
+      }
+    },
+    "scale-1": {
+      "type": "scale",
+      "port_by_path": "pci-0000-usb-0:1.4:1.0"
+    },
+    "speaker-1": {
+      "type": "sound",
+      "device": "speaker_1"
+    },
+    "cams-1": {
+      "type": "cameras",
+      "backend": "rce",
+      "config": {
+        "file": "device_configs/cameras/setup-c.cameras.yaml",
+        "content_sha256": "c6dd58727096a4a78d03cbcdf625eaf5d51ee6c2c53035ccdd1a4d78cc622d27",
+        "content": {
+          "cameras": {
+            "face": {
+              "serial": "CAM-0001",
+              "fps": 30
+            },
+            "body": {
+              "serial": "CAM-0002",
+              "fps": 30
+            }
+          }
+        }
+      }
+    }
+  },
+  "boxes": {
+    "box-c": {
+      "id": "box-b0000001",
+      "ports": {
+        "1": {
+          "reward": {
+            "modality": "liquid",
+            "substance": "water"
+          }
+        },
+        "3": {
+          "reward": {
+            "modality": "liquid",
+            "substance": "water"
+          }
+        }
+      },
+      "valves": {
+        "1": {
+          "calibration": {
+            "substance": "water",
+            "measured_at": "2025-08-07T10:11:56Z",
+            "points": [
+              {
+                "open_s": 0.01,
+                "volume_ul": 0.55
+              },
+              {
+                "open_s": 0.046,
+                "volume_ul": 1.425
+              },
+              {
+                "open_s": 0.082,
+                "volume_ul": 1.925
+              }
+            ],
+            "provenance": {
+              "source": "migrated"
+            }
+          }
+        },
+        "3": {
+          "calibration": {
+            "substance": "water",
+            "measured_at": "2025-08-07T10:11:56Z",
+            "points": [
+              {
+                "open_s": 0.01,
+                "volume_ul": 0.675
+              },
+              {
+                "open_s": 0.046,
+                "volume_ul": 1.575
+              },
+              {
+                "open_s": 0.082,
+                "volume_ul": 2.125
+              }
+            ],
+            "provenance": {
+              "source": "migrated"
+            }
+          }
+        }
+      },
+      "lick_sensors": {
+        "left": "Port1In",
+        "right": "Port3In"
+      }
+    }
+  },
+  "settings": {
+    "barcode": {
+      "bit_duration_ms": 100.0,
+      "bits": 20
+    },
+    "cameras": {
+      "record": {
+        "video": true,
+        "cameras": [
+          "face",
+          "body"
+        ]
+      },
+      "failure": "continue"
+    },
+    "tasks": {
+      "task_b": {
+        "n_max_trials": 100,
+        "probabilities": [
+          [
+            100,
+            99
+          ],
+          [
+            99,
+            100
+          ]
+        ],
+        "min_block_length": 20,
+        "reward_amount_ul": 2.5,
+        "stop_trials": {
+          "enabled": false,
+          "proportion": 0.2
+        },
+        "stimulation": {
+          "enabled": false,
+          "timepoint": "ACTION_INIT",
+          "pulse_frequency_hz": 30
+        },
+        "ports": {
+          "left": 1,
+          "center": 2,
+          "right": 3
+        },
+        "light": {
+          "ports": [
+            "center"
+          ],
+          "intensity": 50
+        }
+      }
+    },
+    "hooks": {
+      "post_task": [
+        "weigh_subject"
+      ]
+    }
+  },
+  "state": {},
+  "state_revision": "c69a77cccb6699e6265e3d74409ad48bb3ac76bbbba1bdcce10fdad8bf8c36a1",
+  "identity": {
+    "registered": "2026-11-02",
+    "project": "proj-b",
+    "experiment": "exp-b",
+    "aliases": [
+      "alias-x2"
+    ]
+  },
+  "secrets_required": [
+    "logagent_token"
+  ],
+  "provenance": {
+    "/boxes/box-c/id": {
+      "level": "machine",
+      "file": "machines/machine-b.yaml"
+    },
+    "/boxes/box-c/lick_sensors/left": {
+      "level": "machine",
+      "file": "machines/machine-b.yaml"
+    },
+    "/boxes/box-c/lick_sensors/right": {
+      "level": "machine",
+      "file": "machines/machine-b.yaml"
+    },
+    "/boxes/box-c/ports/1/reward/modality": {
+      "level": "machine",
+      "file": "machines/machine-b.yaml"
+    },
+    "/boxes/box-c/ports/1/reward/substance": {
+      "level": "machine",
+      "file": "machines/machine-b.yaml"
+    },
+    "/boxes/box-c/ports/3/reward/modality": {
+      "level": "machine",
+      "file": "machines/machine-b.yaml"
+    },
+    "/boxes/box-c/ports/3/reward/substance": {
+      "level": "machine",
+      "file": "machines/machine-b.yaml"
+    },
+    "/boxes/box-c/valves/1/calibration/measured_at": {
+      "level": "machine",
+      "file": "machines/machine-b.yaml"
+    },
+    "/boxes/box-c/valves/1/calibration/points": {
+      "level": "machine",
+      "file": "machines/machine-b.yaml"
+    },
+    "/boxes/box-c/valves/1/calibration/provenance/source": {
+      "level": "machine",
+      "file": "machines/machine-b.yaml"
+    },
+    "/boxes/box-c/valves/1/calibration/substance": {
+      "level": "machine",
+      "file": "machines/machine-b.yaml"
+    },
+    "/boxes/box-c/valves/3/calibration/measured_at": {
+      "level": "machine",
+      "file": "machines/machine-b.yaml"
+    },
+    "/boxes/box-c/valves/3/calibration/points": {
+      "level": "machine",
+      "file": "machines/machine-b.yaml"
+    },
+    "/boxes/box-c/valves/3/calibration/provenance/source": {
+      "level": "machine",
+      "file": "machines/machine-b.yaml"
+    },
+    "/boxes/box-c/valves/3/calibration/substance": {
+      "level": "machine",
+      "file": "machines/machine-b.yaml"
+    },
+    "/devices/bpod-1/id": {
+      "level": "machine",
+      "file": "machines/machine-b.yaml"
+    },
+    "/devices/bpod-1/port_by_path": {
+      "level": "machine",
+      "file": "machines/machine-b.yaml"
+    },
+    "/devices/bpod-1/type": {
+      "level": "machine",
+      "file": "machines/machine-b.yaml"
+    },
+    "/devices/cams-1/backend": {
+      "level": "machine",
+      "file": "machines/machine-b.yaml"
+    },
+    "/devices/cams-1/config/content/cameras/body/fps": {
+      "level": "machine",
+      "file": "device_configs/cameras/setup-c.cameras.yaml"
+    },
+    "/devices/cams-1/config/content/cameras/body/serial": {
+      "level": "machine",
+      "file": "device_configs/cameras/setup-c.cameras.yaml"
+    },
+    "/devices/cams-1/config/content/cameras/face/fps": {
+      "level": "machine",
+      "file": "device_configs/cameras/setup-c.cameras.yaml"
+    },
+    "/devices/cams-1/config/content/cameras/face/serial": {
+      "level": "machine",
+      "file": "device_configs/cameras/setup-c.cameras.yaml"
+    },
+    "/devices/cams-1/config/content_sha256": {
+      "level": "machine",
+      "file": "device_configs/cameras/setup-c.cameras.yaml"
+    },
+    "/devices/cams-1/config/file": {
+      "level": "machine",
+      "file": "machines/machine-b.yaml"
+    },
+    "/devices/cams-1/type": {
+      "level": "machine",
+      "file": "machines/machine-b.yaml"
+    },
+    "/devices/scale-1/port_by_path": {
+      "level": "machine",
+      "file": "machines/machine-b.yaml"
+    },
+    "/devices/scale-1/type": {
+      "level": "machine",
+      "file": "machines/machine-b.yaml"
+    },
+    "/devices/speaker-1/device": {
+      "level": "machine",
+      "file": "machines/machine-b.yaml"
+    },
+    "/devices/speaker-1/type": {
+      "level": "machine",
+      "file": "machines/machine-b.yaml"
+    },
+    "/devices/stage-1/axes/x/id": {
+      "level": "machine",
+      "file": "machines/machine-b.yaml"
+    },
+    "/devices/stage-1/axes/x/position_max": {
+      "level": "machine",
+      "file": "machines/machine-b.yaml"
+    },
+    "/devices/stage-1/axes/x/position_min": {
+      "level": "machine",
+      "file": "machines/machine-b.yaml"
+    },
+    "/devices/stage-1/axes/y/id": {
+      "level": "machine",
+      "file": "machines/machine-b.yaml"
+    },
+    "/devices/stage-1/axes/y/position_max": {
+      "level": "machine",
+      "file": "machines/machine-b.yaml"
+    },
+    "/devices/stage-1/axes/y/position_min": {
+      "level": "machine",
+      "file": "machines/machine-b.yaml"
+    },
+    "/devices/stage-1/axes/z/id": {
+      "level": "machine",
+      "file": "machines/machine-b.yaml"
+    },
+    "/devices/stage-1/axes/z/position_max": {
+      "level": "machine",
+      "file": "machines/machine-b.yaml"
+    },
+    "/devices/stage-1/axes/z/position_min": {
+      "level": "machine",
+      "file": "machines/machine-b.yaml"
+    },
+    "/devices/stage-1/known_positions/back/y/position_raw": {
+      "level": "machine",
+      "file": "machines/machine-b.yaml"
+    },
+    "/devices/stage-1/port_by_path": {
+      "level": "machine",
+      "file": "machines/machine-b.yaml"
+    },
+    "/devices/stage-1/type": {
+      "level": "machine",
+      "file": "machines/machine-b.yaml"
+    },
+    "/identity/aliases": {
+      "level": "subject",
+      "file": "subjects/prj002_m0002.yaml"
+    },
+    "/identity/experiment": {
+      "level": "subject",
+      "file": "subjects/prj002_m0002.yaml"
+    },
+    "/identity/project": {
+      "level": "subject",
+      "file": "subjects/prj002_m0002.yaml"
+    },
+    "/identity/registered": {
+      "level": "subject",
+      "file": "subjects/prj002_m0002.yaml"
+    },
+    "/machine/id": {
+      "level": "machine",
+      "file": "machines/machine-b.yaml"
+    },
+    "/machine/os": {
+      "level": "machine",
+      "file": "machines/machine-b.yaml"
+    },
+    "/machine/paths/config_dir": {
+      "level": "machine",
+      "file": "machines/machine-b.yaml"
+    },
+    "/machine/paths/data_dir": {
+      "level": "machine",
+      "file": "machines/machine-b.yaml"
+    },
+    "/machine/services/logagent/token/secret": {
+      "level": "machine",
+      "file": "machines/machine-b.yaml"
+    },
+    "/machine/services/logagent/url": {
+      "level": "machine",
+      "file": "machines/machine-b.yaml"
+    },
+    "/machine/services/openephys/url": {
+      "level": "machine",
+      "file": "machines/machine-b.yaml"
+    },
+    "/requires": {
+      "level": "task",
+      "file": "tasks/task_b.yaml"
+    },
+    "/settings/barcode/bit_duration_ms": {
+      "level": "setup",
+      "file": "setups/setup-c.yaml"
+    },
+    "/settings/barcode/bits": {
+      "level": "defaults",
+      "file": null
+    },
+    "/settings/cameras/failure": {
+      "level": "setup",
+      "file": "setups/setup-c.yaml"
+    },
+    "/settings/cameras/record/cameras": {
+      "level": "subject",
+      "file": "subjects/prj002_m0002.yaml"
+    },
+    "/settings/cameras/record/video": {
+      "level": "task",
+      "file": "tasks/task_b.yaml"
+    },
+    "/settings/hooks/post_task": {
+      "level": "setup",
+      "file": "setups/setup-c.yaml"
+    },
+    "/settings/tasks/task_b/light/intensity": {
+      "level": "task",
+      "file": "tasks/task_b.yaml"
+    },
+    "/settings/tasks/task_b/light/ports": {
+      "level": "task",
+      "file": "tasks/task_b.yaml"
+    },
+    "/settings/tasks/task_b/min_block_length": {
+      "level": "task",
+      "file": "tasks/task_b.yaml"
+    },
+    "/settings/tasks/task_b/n_max_trials": {
+      "level": "run",
+      "file": null
+    },
+    "/settings/tasks/task_b/ports/center": {
+      "level": "task",
+      "file": "tasks/task_b.yaml"
+    },
+    "/settings/tasks/task_b/ports/left": {
+      "level": "task",
+      "file": "tasks/task_b.yaml"
+    },
+    "/settings/tasks/task_b/ports/right": {
+      "level": "task",
+      "file": "tasks/task_b.yaml"
+    },
+    "/settings/tasks/task_b/probabilities": {
+      "level": "mode",
+      "file": "tasks/task_b.yaml"
+    },
+    "/settings/tasks/task_b/reward_amount_ul": {
+      "level": "subject",
+      "file": "subjects/prj002_m0002.yaml"
+    },
+    "/settings/tasks/task_b/stimulation/enabled": {
+      "level": "task",
+      "file": "tasks/task_b.yaml"
+    },
+    "/settings/tasks/task_b/stimulation/pulse_frequency_hz": {
+      "level": "task",
+      "file": "tasks/task_b.yaml"
+    },
+    "/settings/tasks/task_b/stimulation/timepoint": {
+      "level": "task",
+      "file": "tasks/task_b.yaml"
+    },
+    "/settings/tasks/task_b/stop_trials/enabled": {
+      "level": "task",
+      "file": "tasks/task_b.yaml"
+    },
+    "/settings/tasks/task_b/stop_trials/proportion": {
+      "level": "task",
+      "file": "tasks/task_b.yaml"
+    },
+    "/setup/id": {
+      "level": "setup",
+      "file": "setups/setup-c.yaml"
+    },
+    "/uses/box": {
+      "level": "setup",
+      "file": "setups/setup-c.yaml"
+    },
+    "/uses/bpod": {
+      "level": "setup",
+      "file": "setups/setup-c.yaml"
+    },
+    "/uses/cameras": {
+      "level": "setup",
+      "file": "setups/setup-c.yaml"
+    },
+    "/uses/scale": {
+      "level": "setup",
+      "file": "setups/setup-c.yaml"
+    },
+    "/uses/sound": {
+      "level": "setup",
+      "file": "setups/setup-c.yaml"
+    },
+    "/uses/stage": {
+      "level": "setup",
+      "file": "setups/setup-c.yaml"
+    }
+  },
+  "packages": {
+    "msw-io": "0.0.0",
+    "task-package": "1.0.0"
+  },
+  "defaults_sha256": "c446f6e5f54c11d0b441480b3a4a0834bbef4b4f1d26152bbf74e04bff58ede0",
+  "payload_sha256": "d6ecd25af5a9d952eba21bd43c6a971d7c9a5b74e628fb3611daaf902a5edad4"
+}

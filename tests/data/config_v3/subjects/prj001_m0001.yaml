@@ -1,0 +1,18 @@
+---
+schema_version: 3
+subjects:
+  prj001_m0001:
+    id: sub-00000001
+    identity: {registered: 2026-08-19T14:10:11, project: proj-a, experiment: exp-a, aliases: []}
+    settings:
+      sound: {reward: {frequency: 10000, duration_s: 0.1, amplitude: 0.1}}
+      tasks:
+        task_a:
+          curriculum: {defaults: {reward: {final_plateau: 3.0}}}
+          reward_perturbation:
+            enabled: true
+            target: position
+            distribution: {4: [{amount_ul: 50.0, probability: 0.02}]}
+    state:
+      tasks:
+        task_a: {curriculum: {level: 12, updated: 2026-10-16T16:59:47}}

@@ -1,0 +1,10 @@
+---
+schema_version: 3
+setups:
+  setup-d:
+    id: stp-b0000002
+    machine: machine-b
+    uses: {bpod: bpod-2, box: box-d, sound: speaker-2, cameras: cams-2}
+    settings:
+      barcode: {bit_duration_ms: 100.0}
+      cameras: {failure: abort}
