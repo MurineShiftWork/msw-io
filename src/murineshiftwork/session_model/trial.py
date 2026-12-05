@@ -45,8 +45,8 @@ from murineshiftwork.session_model.base import (
 def trial_uuid(session_uuid: str, row: int) -> str:
     """Return the trial's UUID: uuid5 of the session UUID and the row number.
 
-    The same rule the LabWatch record uses for the line position, so a row and its
-    record entry share one id.
+    Derived, so any copy of a row (an export, an ingest record keyed by line
+    position) computes the same id without a lookup.
     """
     return str(uuid.uuid5(uuid.UUID(session_uuid), str(row)))
 

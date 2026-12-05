@@ -14,7 +14,7 @@ import numpy as np
 import pytest
 from pydantic import ValidationError
 
-from murineshiftwork.config import ContentHashError, ResolvedRun
+from murineshiftwork.config import ContentHashError, ResolvedMachine, ResolvedRun
 from murineshiftwork.readers.session import read_session_data
 from murineshiftwork.session_model import (
     BoundRecord,
@@ -49,8 +49,8 @@ def make_session(**update) -> Session:
             basename="sub_m0000001_001__20261201_093000__sequence",
             subject="sub_m0000001_001",
             machine="machine-a",
-            setup="alfa",
-            box="kappa",
+            setup="setup-a",
+            box="box-a",
             task="sequence",
             task_version=3,
             started_at=T0,
@@ -285,16 +285,22 @@ def test_state_update_refuses_bad_fields(fields):
 
 @pytest.fixture
 def resolved() -> ResolvedRun:
-    text = (DATA / "config_v3_golden" / "alfa__lgcyX1__sequence.json").read_text()
-    run = ResolvedRun.from_json(text)
-    return run.model_copy(update={"run_id": SESSION_UUID})
+    run = ResolvedRun(
+        machine=ResolvedMachine(name="machine-a"),
+        setup="setup-a",
+        subject="sub_m0000001_001",
+        task="sequence",
+        settings={"tasks": {"sequence": {"iti_s": 0.5}}},
+        run_id=SESSION_UUID,
+    )
+    return run.with_hash()
 
 
 def test_run_record_round_trips_and_checks_the_payload_hash(resolved):
     request = RunRequest(
         run_id=SESSION_UUID,
-        setup="alfa",
-        subject="lgcyX1",
+        setup="setup-a",
+        subject="sub_m0000001_001",
         task="sequence",
         sets=["run:n_trials=5"],
     )
@@ -310,7 +316,7 @@ def test_run_record_round_trips_and_checks_the_payload_hash(resolved):
 
 
 def test_run_record_refuses_another_run(resolved):
-    request = RunRequest(run_id=str(uuid.uuid4()), setup="alfa")
+    request = RunRequest(run_id=str(uuid.uuid4()), setup="setup-a")
     with pytest.raises(ValidationError, match="run_id"):
         RunRecord(request=request, resolved=resolved)
 
@@ -322,9 +328,9 @@ def test_bound_record_round_trips_with_a_stable_hash():
         bound_at=T0,
         packages={"msw-io": "2.0.0"},
         device_nodes={"bpod-a": "COM3"},
-        secrets={"labwatch_token": "file"},
+        secrets={"service_token": "file"},
         valves={
-            "1": {"calibration": "/boxes/kappa/valves/1/calibration", "open_s": 0.05}
+            "1": {"calibration": "/boxes/box-a/valves/1/calibration", "open_s": 0.05}
         },
     )
     back = BoundRecord.from_json(bound.to_json())
