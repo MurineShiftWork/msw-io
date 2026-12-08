@@ -17,6 +17,7 @@ from config_v3_support import (
     TREE,
     one_fragment_config,
     request,
+    resolution_of,
     run_of,
     tree_as_one_fragment,
 )
@@ -167,7 +168,7 @@ def test_state_revision_tracks_the_subject_state(config, run):
         package_defaults=PACKAGE_DEFAULTS["task_a"],
         task_version=3,
         package_versions=PACKAGES,
-    )
+    ).run
     assert other.state_revision != run.state_revision
     assert other.payload_sha256 == run.payload_sha256
 
@@ -208,12 +209,12 @@ def test_task_version_is_carried_into_the_payload(config):
 def test_task_version_from_the_document(config):
     doc = config.document.model_copy(deep=True)
     doc.tasks["task_a"].version = 4
-    run = resolve(doc, request("setup-a", S1, "task_a"))
+    run = resolve(doc, request("setup-a", S1, "task_a")).run
     assert run.task.version == 4
 
 
 def test_task_version_is_never_invented(config):
-    run = resolve(config, request("setup-a", S1, "task_a"))
+    run = resolve(config, request("setup-a", S1, "task_a")).run
     assert run.task.version is None
 
 
@@ -269,12 +270,11 @@ def test_hash_is_the_same_for_one_file_and_split_layouts(tmp_path):
     (one / "setups" / "everything.yaml").write_text(
         yaml.safe_dump(tree_as_one_fragment()), encoding="utf-8"
     )
-    a = run_of(load_config(split), "setup-c", S2, PS, mode="habituation")
-    b = run_of(load_config(one), "setup-c", S2, PS, mode="habituation")
-    assert a.provenance != b.provenance
-    assert a.payload_sha256 == b.payload_sha256
-    exclude = {"provenance", "payload_sha256"}
-    assert a.model_dump(exclude=exclude) == b.model_dump(exclude=exclude)
+    a, a_prov = resolution_of(load_config(split), "setup-c", S2, PS, mode="habituation")
+    b, b_prov = resolution_of(load_config(one), "setup-c", S2, PS, mode="habituation")
+    assert a_prov != b_prov
+    assert a_prov.keys() == b_prov.keys()
+    assert a == b
     c = run_of(one_fragment_config(), "setup-c", S2, PS, mode="habituation")
     assert c.payload_sha256 == a.payload_sha256
 
@@ -374,19 +374,12 @@ def test_run_id_and_placeholders_are_carried_outside_the_hash(config, run):
         package_defaults=PACKAGE_DEFAULTS["task_a"],
         task_version=3,
         package_versions=PACKAGES,
-    )
+    ).run
     assert other.run_id == req.run_id
     assert other.container is not None and other.container.id == "host-session-1"
     assert other.parent_run_id == RUN_ID
     assert other.group is not None and other.group.size == 1
     assert other.payload_sha256 == run.payload_sha256
-
-
-@pytest.mark.parametrize("kind", ["procedure", "check"])
-def test_only_sessions_resolve_yet(config, kind):
-    req = RunRequest(kind=kind, run_id=RUN_ID, setup="setup-a")
-    with pytest.raises(ConfigError, match="do not resolve yet"):
-        resolve(config, req)
 
 
 # --- secrets by name only -------------------------------------------------------------

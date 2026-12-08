@@ -2,7 +2,18 @@
 
 A ``ResolvedRun`` holds everything the executing host needs and nothing it has to look
 up in the config: the selected entities with referenced files inlined, the settings of
-the running task, the subject's state for that task, and provenance for every value.
+the running task (or procedure), and the subject's state for that task. Where each
+value came from is not part of it: the resolver returns that as a separate
+:class:`~murineshiftwork.config.provenance.Provenance` map.
+
+Three kinds of run resolve into this one model:
+
+- ``session``: a subject runs a task; ``subject`` and ``task`` are set.
+- ``procedure``: a maintenance or calibration procedure on a setup, optionally
+  with a preset; ``procedure`` is set, and its settings are under
+  ``settings.procedures.<name>``.
+- ``check``: device checks on a setup; ``checks`` names them (empty: all checks
+  for the setup's roles).
 Host-specific work (device nodes from ``port_by_path``, secret values, path
 expansion) happens after it, on the host that executes the run. The host file is
 never read to resolve a run, and secrets appear only by name (``secrets_required``).
@@ -23,10 +34,10 @@ change; changing the meaning of one is a major change.
 
 **Hash.** ``payload_sha256`` is the sha256 of the RFC 8785 canonical JSON of the
 fields in :data:`HASH_SCOPE`: settings, the entities (``uses``, ``devices``,
-``boxes``), the task with its version, the mode, ``requires``, the package versions
-and the level-0 defaults hash. Everything that describes one resolution rather than
+``boxes``), the task with its version, the mode, the procedure and its preset, the
+checks, ``requires``, the package versions and the level-0 defaults hash. Everything that describes one resolution rather than
 what runs is outside it: ``run_id`` and the request placeholders, ``source``,
-``resolved_by``, ``provenance``; so are the subject, its identity, state and
+``resolved_by``; so are the subject, its identity, state and
 ``state_revision``, the
 setup and machine names, and the machine's ``os``, ``paths`` and ``services``, which
 are host facts the executing host may override at bind. Two sessions with the same
@@ -37,7 +48,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping
-from typing import Annotated, Any, Final, Literal
+from typing import Annotated, Any, Final, Literal, get_args
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
@@ -53,18 +64,25 @@ from murineshiftwork.config.frozen import FrozenDict, freeze
 from murineshiftwork.config.models import SCHEMA_VERSION
 from murineshiftwork.config.request import ContainerRef, GroupRef, RunId, RunKind
 
-Level = Literal["defaults", "machine", "setup", "task", "mode", "subject", "run"]
-"""Config levels, lowest priority first."""
-
-LEVELS: tuple[Level, ...] = (
+Level = Literal[
     "defaults",
     "machine",
     "setup",
     "task",
     "mode",
     "subject",
+    "procedure",
+    "preset",
     "run",
-)
+]
+"""Config levels, lowest priority first.
+
+A session resolves ``defaults < machine < setup < task < mode < subject < run``; a
+procedure ``defaults < machine < setup < procedure < preset < run``; a check
+``machine < setup < run``.
+"""
+
+LEVELS: tuple[Level, ...] = get_args(Level)
 
 RESOLVED_RUN_MODEL: Final = "msw.resolved_run"
 """The registry name of the payload model."""
@@ -82,6 +100,8 @@ HASH_SCOPE: Final = (
     "boxes",
     "task",
     "mode",
+    "procedure",
+    "checks",
     "requires",
     "packages",
     "defaults_sha256",
@@ -109,17 +129,6 @@ class _Wire(BaseModel):
                 k: v if k in cls.model_fields else freeze(v) for k, v in data.items()
             }
         return data
-
-
-class Source(_Wire):
-    """Where a value came from: its level and its file label.
-
-    ``file`` is ``None`` for values that did not come from a file: package defaults
-    and run overrides passed in memory.
-    """
-
-    level: Level
-    file: str | None = None
 
 
 class RunSource(_Wire):
@@ -153,6 +162,13 @@ class TaskRef(_Wire):
     version: int | None = None
 
 
+class ProcedureRef(_Wire):
+    """The procedure a ``procedure`` run performs, and the preset applied."""
+
+    name: str
+    preset: str | None = None
+
+
 class ResolvedMachine(_Wire):
     """The setup's machine, without its entity collections (host facts, unhashed)."""
 
@@ -172,22 +188,26 @@ class ResolvedRun(_Wire):
         schema_version: payload schema version, ``major.minor``.
         features: optional behaviour this payload needs the reader to understand.
         config_schema_version: config schema version the run was resolved from.
-        kind: the kind of run (only ``session`` resolves today).
+        kind: the kind of run.
         run_id: the request's run id; the session's ``session_uuid``.
         container, parent_run_id, group: the request's placeholders.
         source: where the config came from.
         resolved_by: ``local``, or the name of the server that resolved it.
         machine: the setup's machine (name, id and host facts).
-        setup, subject: name and id.
-        task: name and version of the task's trial logic.
+        setup: name and id.
+        subject: name and id; a session's only.
+        task: name and version of the task's trial logic; a session's only.
         mode: the task mode applied, if any.
-        requires: roles the task requires; all filled in ``uses``.
+        procedure: name and preset; a procedure run's only.
+        checks: the checks a check run asks for; empty for all.
+        requires: roles the task or procedure requires; all filled in ``uses``.
         uses: role to entity name, as the setup selects them.
         devices: the selected devices, by name; file references inlined as
             ``{"file", "content_sha256", "content"}``.
         boxes: the selected boxes, by name.
         settings: resolved settings; shared keys plain, the running task's keys
-            under ``tasks.<task>`` (no other task's block).
+            under ``tasks.<task>`` (no other task's block), a procedure's under
+            ``procedures.<name>``.
         state: the subject's state for the running task.
         state_revision: sha256 of the canonical JSON of the subject's whole state
             branch as resolved; a later state update compares it to detect that
@@ -195,8 +215,6 @@ class ResolvedRun(_Wire):
         identity: the subject's identity.
         secrets_required: names of the secrets the executing host must supply;
             each appears in the payload as ``{"secret": name}``.
-        provenance: JSON pointer (into this payload) to the level and file of
-            each value that came from config.
         packages: distribution name to version of the packages used to resolve.
         defaults_sha256: hash of the task package's level-0 defaults, if given.
         payload_sha256: sha256 of the canonical JSON of :data:`HASH_SCOPE`.
@@ -215,9 +233,11 @@ class ResolvedRun(_Wire):
     resolved_by: str = "local"
     machine: ResolvedMachine
     setup: EntityRef
-    subject: EntityRef
-    task: TaskRef
+    subject: EntityRef | None = None
+    task: TaskRef | None = None
     mode: str | None = None
+    procedure: ProcedureRef | None = None
+    checks: tuple[str, ...] = ()
     requires: tuple[str, ...] = ()
     uses: FrozenMap = Field(default_factory=FrozenDict)
     devices: FrozenMap = Field(default_factory=FrozenDict)
@@ -227,12 +247,17 @@ class ResolvedRun(_Wire):
     state_revision: str | None = None
     identity: FrozenMap = Field(default_factory=FrozenDict)
     secrets_required: tuple[str, ...] = ()
-    provenance: Annotated[dict[str, Source], AfterValidator(FrozenDict)] = Field(
-        default_factory=FrozenDict
-    )
     packages: FrozenMap = Field(default_factory=FrozenDict)
     defaults_sha256: str | None = None
     payload_sha256: str = ""
+
+    @model_validator(mode="after")
+    def _kind_fields(self) -> ResolvedRun:
+        if self.kind == "session" and (self.subject is None or self.task is None):
+            raise ValueError("a session run has a subject and a task")
+        if self.kind == "procedure" and self.procedure is None:
+            raise ValueError("a procedure run names its procedure")
+        return self
 
     def compute_hash(self) -> str:
         """Return the content hash of this payload."""

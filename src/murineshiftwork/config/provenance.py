@@ -1,0 +1,191 @@
+"""Where every value of a resolved run came from, kept beside the run, never in it.
+
+:func:`~murineshiftwork.config.resolve.resolve` returns a :class:`Resolution`: the
+frozen, hashed :class:`~murineshiftwork.config.run.ResolvedRun` and a
+:class:`Provenance` map. The map is separate so that the payload holds only what runs:
+two resolutions of the same config from different file layouts give the same payload
+and hash, and differ only in their provenance.
+
+**Coverage.** The map has one entry per leaf of the payload as JSON data
+(``ResolvedRun.model_dump(mode="json")``), keyed by its JSON pointer. A leaf is a
+scalar, a list or an empty mapping; lists are never split, because a list is set and
+replaced whole. :meth:`Provenance.check_covers` checks that the keys are exactly the
+payload's leaves.
+
+**Origins.** Each leaf names the origin of its value (:class:`ValueOrigin`):
+
+| ``kind`` | ``level`` | ``file`` | ``key`` |
+|---|---|---|---|
+| ``package`` | ``defaults`` | ``None`` | pointer into the package defaults |
+| ``config`` | ``machine`` ... ``subject``, ``procedure``, ``preset`` | file label, or ``None`` for an in-memory document | pointer into the config document |
+| ``request`` | the level the request set it at (``run``, or ``setup`` for ``--set setup:...``) | ``None`` | pointer into the request |
+| ``resolver`` | ``None`` | ``None`` | ``None``: made by the resolver (hashes, versions, secret names, the payload's own declaration) |
+
+``overrode`` lists, newest first, every value the winning value replaced on its way
+up: other files of the same level (a later file wins), then lower levels. Each entry
+carries the replaced value and its own key path, which differs from the leaf's when a
+whole mapping replaced a scalar or the other way round.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator, Mapping
+from typing import Annotated, Any, Literal
+
+from pydantic import AfterValidator, BaseModel, ConfigDict
+
+from murineshiftwork.config.errors import ConfigError
+from murineshiftwork.config.frozen import FrozenDict, freeze
+from murineshiftwork.config.merge import iter_leaves, to_pointer
+from murineshiftwork.config.run import Level, ResolvedRun
+
+OriginKind = Literal["package", "config", "request", "resolver"]
+"""What supplied a value: package defaults, the config, the request, the resolver."""
+
+
+class ValueOrigin(BaseModel):
+    """One origin of a value: the level, what supplied it, the file and key path.
+
+    Attributes:
+        kind: what supplied the value (see the module table).
+        level: the config level, or ``None`` for values the resolver made.
+        file: source label of the config file (``<source id>:<relative path>``),
+            ``None`` when the value did not come from a file.
+        key: JSON pointer to the value where it was written: into the config
+            document (``/setups/setup-a/settings/barcode/bits``), the package
+            defaults or the request.
+        value: the value written there. Set on replaced values; on the winning
+            origin the value is the payload's.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    kind: OriginKind
+    level: Level | None = None
+    file: str | None = None
+    key: str | None = None
+    value: Annotated[Any, AfterValidator(freeze)] = None
+
+    def describe(self) -> str:
+        """Return a short label: ``subject subjects/a.yaml /subjects/a/...``."""
+        parts = [self.level or self.kind]
+        if self.kind == "request":
+            parts.append("request")
+        parts += [p for p in (self.file, self.key) if p]
+        return " ".join(parts)
+
+
+class LeafProvenance(BaseModel):
+    """Provenance of one payload leaf: its origin and what it replaced, newest first."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    origin: ValueOrigin
+    overrode: tuple[ValueOrigin, ...] = ()
+
+    @property
+    def level(self) -> Level | None:
+        """The level of the winning value."""
+        return self.origin.level
+
+    @property
+    def file(self) -> str | None:
+        """The file of the winning value, if it came from one."""
+        return self.origin.file
+
+
+class Provenance(Mapping[str, LeafProvenance]):
+    """JSON pointer of each payload leaf to its :class:`LeafProvenance`; read-only.
+
+    Iterates in pointer order. ``for_prefix("/settings/barcode")`` narrows to a
+    subtree; :meth:`to_data` gives plain JSON data, for storing beside the run.
+    """
+
+    __slots__ = ("_entries",)
+
+    def __init__(self, entries: Mapping[str, LeafProvenance]) -> None:
+        self._entries: Mapping[str, LeafProvenance] = FrozenDict(
+            sorted(entries.items())
+        )
+
+    def __getitem__(self, pointer: str) -> LeafProvenance:
+        return self._entries[pointer]
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._entries)
+
+    def __len__(self) -> int:
+        return len(self._entries)
+
+    def __repr__(self) -> str:
+        return f"Provenance({len(self)} leaves)"
+
+    def __eq__(self, other: object) -> bool:
+        if isinstance(other, Provenance):
+            return dict(self._entries) == dict(other._entries)
+        return NotImplemented
+
+    __hash__ = None  # type: ignore[assignment]
+
+    def for_prefix(self, prefix: str) -> Provenance:
+        """Return the entries at ``prefix`` and below it (a JSON pointer)."""
+        return Provenance(
+            {
+                k: v
+                for k, v in self._entries.items()
+                if k == prefix or k.startswith(prefix.rstrip("/") + "/")
+            }
+        )
+
+    def check_covers(self, run: ResolvedRun) -> None:
+        """Check that the keys are exactly the leaves of ``run`` as JSON data.
+
+        Raises:
+            ConfigError: naming the leaves without provenance and the entries
+                that are not leaves.
+        """
+        leaves = set(payload_leaves(run))
+        missing = sorted(leaves - set(self))
+        extra = sorted(set(self) - leaves)
+        if missing or extra:
+            raise ConfigError(
+                f"provenance does not match the payload: missing {missing[:10]}, "
+                f"not leaves {extra[:10]}"
+            )
+
+    def to_data(self) -> dict[str, Any]:
+        """Return the map as JSON data: pointer to ``{origin, overrode}``."""
+        return {k: v.model_dump(mode="json") for k, v in self._entries.items()}
+
+    @classmethod
+    def from_data(cls, data: Mapping[str, Any]) -> Provenance:
+        """Build the map from :meth:`to_data` output."""
+        return cls({k: LeafProvenance.model_validate(v) for k, v in data.items()})
+
+
+def payload_leaves(run: ResolvedRun) -> dict[str, Any]:
+    """Return JSON pointer to value for every leaf of ``run`` as JSON data."""
+    data = run.model_dump(mode="json")
+    return {to_pointer(path): value for path, value in iter_leaves(data)}
+
+
+class Resolution:
+    """What :func:`~murineshiftwork.config.resolve.resolve` returns.
+
+    Attributes:
+        run: the frozen, hashed payload that is sent, stored and bound.
+        provenance: where every leaf of ``run`` came from; never hashed.
+    """
+
+    __slots__ = ("provenance", "run")
+
+    def __init__(self, run: ResolvedRun, provenance: Provenance) -> None:
+        self.run = run
+        self.provenance = provenance
+
+    def __repr__(self) -> str:
+        return f"Resolution(run={self.run.run_id}, {self.provenance!r})"
+
+    def __iter__(self) -> Iterator[Any]:
+        """Unpack as ``run, provenance = resolve(...)``."""
+        return iter((self.run, self.provenance))

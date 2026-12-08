@@ -1,9 +1,11 @@
 """Load config fragments into one document, with the source file of every value.
 
 A config tree is a directory whose files are fragments of one document. They are
-read in a fixed order (``machines/``, ``setups/``, ``tasks/``, ``subjects/``, each
-sorted by file name, then the extra files in the order given) and merged by key
-path, the last file winning. Any file may hold any section; the directories only fix
+read in a fixed order (``machines/``, ``setups/``, ``tasks/``, ``procedures/``,
+``subjects/``, ``state/``, each sorted by file name, then the extra files in the
+order given) and merged by key path, the last file winning. ``state/`` holds the
+machine-written subject state (``state/<subject>.yaml``, rooted at ``subjects:``),
+read after the subject files so that the written state wins. Any file may hold any section; the directories only fix
 the order, so one file holding everything and the same content split over many files
 give the same document.
 
@@ -38,7 +40,7 @@ from murineshiftwork.config.errors import (
     ConfigValidationError,
     SchemaVersionError,
 )
-from murineshiftwork.config.merge import KeyPath, deep_merge, to_jsonable
+from murineshiftwork.config.merge import History, KeyPath, deep_merge, to_jsonable
 from murineshiftwork.config.models import SCHEMA_VERSION, SECTIONS, ConfigDocument
 from murineshiftwork.config.run import RunSource
 from murineshiftwork.config.strict_yaml import load_yaml
@@ -46,6 +48,9 @@ from murineshiftwork.config.strict_yaml import load_yaml
 FRAGMENT_SUFFIXES = (".yaml", ".yml")
 HOST_FILE_KEYS = frozenset({"machine", "server", "secrets", "policy", "paths"})
 """Top-level keys of the host file; a fragment carrying one is refused."""
+
+TREE_DIRS = (*SECTIONS, "state")
+"""Directories of a config tree, in load order."""
 
 
 @dataclass
@@ -62,6 +67,8 @@ class LoadedConfig:
         source: where the config came from, as given by the caller; revision
             and dirty state are never derived here.
         files: source labels in the order they were merged.
+        history: for a leaf that a later file replaced, the replaced values,
+            newest first, each with its key path and file label.
     """
 
     document: ConfigDocument
@@ -69,6 +76,7 @@ class LoadedConfig:
     root: Path | None = None
     source: RunSource = field(default_factory=RunSource)
     files: list[str] = field(default_factory=list)
+    history: History[str] = field(default_factory=dict)
 
 
 def check_fragment(fragment: Any, label: str) -> dict[str, Any]:
@@ -128,12 +136,13 @@ def merge_fragments(
     checked = [(label, check_fragment(frag, label)) for label, frag in fragments]
     raw: dict[str, Any] = {}
     sources: dict[KeyPath, str] = {}
+    history: History[str] = {}
     for label, body in checked:
         try:
             data = to_jsonable(body)
         except (TypeError, ValueError) as exc:
             raise ConfigError(f"{label}: {exc}") from exc
-        deep_merge(raw, data, sources, label, inherit="drop")
+        deep_merge(raw, data, sources, label, inherit="drop", history=history)
     try:
         document = ConfigDocument.model_validate(raw)
     except ValidationError as exc:
@@ -144,6 +153,7 @@ def merge_fragments(
         root=root,
         source=source or RunSource(),
         files=[label for label, _ in checked],
+        history=history,
     )
 
 
@@ -168,7 +178,7 @@ def tree_files(root: Path) -> list[Path]:
     Within a section directory files are sorted by name, the same on every OS.
     """
     files: list[Path] = []
-    for section in SECTIONS:
+    for section in TREE_DIRS:
         directory = root / section
         if directory.is_dir():
             files += sorted(
@@ -206,8 +216,8 @@ def load_config(
     """Load a config tree and extra files into one document.
 
     Args:
-        root: config root holding ``machines/``, ``setups/``, ``tasks/`` and
-            ``subjects/``; a missing section directory is skipped.
+        root: config root holding the directories of :data:`TREE_DIRS`; a
+            missing directory is skipped.
         extra_files: files merged after the tree, in order (per-run override
             files). The host file is not one of them.
         source: where the tree comes from (kind, id, revision, dirty); the
