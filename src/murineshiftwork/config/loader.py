@@ -1,16 +1,18 @@
 """Load config fragments into one document, with the source file of every value.
 
 A config tree is a directory whose files are fragments of one document. They are
-read in a fixed order (``machines/``, ``setups/``, ``tasks/``, ``subjects/``, each
-sorted by file name, then the extra files in the order given) and merged by key
-path, the last file winning. Any file may hold any section; the directories only fix
-the order, so one file holding everything and the same content split over many files
-give the same document.
+read in a fixed order (``machines/``, ``setups/``, ``tasks/``, ``procedures/``,
+``subjects/``, ``state/``, each sorted by file name, then the extra files in the
+order given) and merged by key path, the last file winning. ``state/`` holds the
+machine-written subject state (``state/<subject>.yaml``, rooted at ``subjects:``),
+read after the subject files so that the written state wins. Any file may hold any
+section; the directories only fix the order, so one file holding everything and the
+same content split over many files give the same document.
 
 Every file is parsed by the strict YAML loader (:mod:`.strict_yaml`) and must declare
 ``schema_version: 3`` at the top. A file without it, or with another version, is
 refused before anything is merged, so a tree never mixes versions. Between files,
-``null`` is a value and the inherit marker ``!inherit`` removes what earlier files
+``null`` is a value and the inherit marker ``<inherit>`` removes what earlier files
 set (:mod:`.merge`).
 
 The host file (``~/.msw-machine.yaml``) is never loaded here: it holds host facts
@@ -20,8 +22,14 @@ config fragment.
 
 Source labels are paths relative to the config root, prefixed ``<source id>:`` when
 the source has an id, so two checkouts of the same revision in different places give
-the same provenance. A file outside the root is labelled ``extra[<n>]:<name>``: its
-location is a fact of the host, not of the config.
+the same provenance. A file given on the command line (``-f``) is labelled
+``cli:-f[<n>]:<name>`` wherever it lies: it is part of the run, not of the config, and
+its location is a fact of the host.
+
+Besides the merged document, the loader keeps what a later explanation needs: the
+line of every key in every file (``lines``), what each later file replaced
+(``history``) and every merge event in order (``events``: a leaf set, an inherit
+marker that kept nothing, an inherit marker that cleared an earlier value).
 """
 
 from __future__ import annotations
@@ -38,14 +46,23 @@ from murineshiftwork.config.errors import (
     ConfigValidationError,
     SchemaVersionError,
 )
-from murineshiftwork.config.merge import KeyPath, deep_merge, to_jsonable
+from murineshiftwork.config.merge import (
+    History,
+    KeyPath,
+    MergeEvent,
+    deep_merge,
+    to_jsonable,
+)
 from murineshiftwork.config.models import SCHEMA_VERSION, SECTIONS, ConfigDocument
 from murineshiftwork.config.run import RunSource
-from murineshiftwork.config.strict_yaml import load_yaml
+from murineshiftwork.config.strict_yaml import load_yaml_lines
 
 FRAGMENT_SUFFIXES = (".yaml", ".yml")
 HOST_FILE_KEYS = frozenset({"machine", "server", "secrets", "policy", "paths"})
 """Top-level keys of the host file; a fragment carrying one is refused."""
+
+TREE_DIRS = (*SECTIONS, "state")
+"""Directories of a config tree, in load order."""
 
 
 @dataclass
@@ -62,6 +79,11 @@ class LoadedConfig:
         source: where the config came from, as given by the caller; revision
             and dirty state are never derived here.
         files: source labels in the order they were merged.
+        history: for a leaf that a later file replaced, the replaced values,
+            newest first, each with its key path and file label.
+        events: every set, inherit and clear of the merge, in merge order.
+        lines: ``(file label, key path)`` to the 1-based line of that key in
+            that file, for files read from disk.
     """
 
     document: ConfigDocument
@@ -69,6 +91,20 @@ class LoadedConfig:
     root: Path | None = None
     source: RunSource = field(default_factory=RunSource)
     files: list[str] = field(default_factory=list)
+    history: History[str] = field(default_factory=dict)
+    events: list[MergeEvent[str]] = field(default_factory=list)
+    lines: dict[tuple[str, KeyPath], int] = field(default_factory=dict)
+
+    def line(self, label: str | None, path: KeyPath) -> int | None:
+        """Return the line where ``label`` wrote ``path``, or the nearest key above
+        it (a list item has no line of its own); ``None`` when unknown."""
+        if label is None:
+            return None
+        for n in range(len(path), 0, -1):
+            found = self.lines.get((label, path[:n]))
+            if found is not None:
+                return found
+        return None
 
 
 def check_fragment(fragment: Any, label: str) -> dict[str, Any]:
@@ -109,11 +145,13 @@ def merge_fragments(
     *,
     root: Path | None = None,
     source: RunSource | None = None,
+    lines: Mapping[str, Mapping[KeyPath, int]] | None = None,
 ) -> LoadedConfig:
     """Merge already-parsed fragments in order, the last one winning per key path.
 
     Args:
         fragments: ``(source label, parsed fragment)`` pairs, lowest priority first.
+        lines: per source label, the line of each key path in that fragment.
         root: config root recorded on the result, for inlining referenced files.
         source: where the fragments came from, recorded on the result.
 
@@ -128,12 +166,16 @@ def merge_fragments(
     checked = [(label, check_fragment(frag, label)) for label, frag in fragments]
     raw: dict[str, Any] = {}
     sources: dict[KeyPath, str] = {}
+    history: History[str] = {}
+    events: list[MergeEvent[str]] = []
     for label, body in checked:
         try:
             data = to_jsonable(body)
         except (TypeError, ValueError) as exc:
             raise ConfigError(f"{label}: {exc}") from exc
-        deep_merge(raw, data, sources, label, inherit="drop")
+        deep_merge(
+            raw, data, sources, label, inherit="drop", history=history, events=events
+        )
     try:
         document = ConfigDocument.model_validate(raw)
     except ValidationError as exc:
@@ -144,6 +186,13 @@ def merge_fragments(
         root=root,
         source=source or RunSource(),
         files=[label for label, _ in checked],
+        history=history,
+        events=events,
+        lines={
+            (label, path): line
+            for label, by_path in (lines or {}).items()
+            for path, line in by_path.items()
+        },
     )
 
 
@@ -168,7 +217,7 @@ def tree_files(root: Path) -> list[Path]:
     Within a section directory files are sorted by name, the same on every OS.
     """
     files: list[Path] = []
-    for section in SECTIONS:
+    for section in TREE_DIRS:
         directory = root / section
         if directory.is_dir():
             files += sorted(
@@ -206,8 +255,8 @@ def load_config(
     """Load a config tree and extra files into one document.
 
     Args:
-        root: config root holding ``machines/``, ``setups/``, ``tasks/`` and
-            ``subjects/``; a missing section directory is skipped.
+        root: config root holding the directories of :data:`TREE_DIRS`; a
+            missing directory is skipped.
         extra_files: files merged after the tree, in order (per-run override
             files). The host file is not one of them.
         source: where the tree comes from (kind, id, revision, dirty); the
@@ -223,12 +272,14 @@ def load_config(
     """
     root = Path(root)
     source = source or RunSource()
+    labelled = [(source_label(p, root, source.id), p) for p in tree_files(root)]
+    labelled += [
+        (f"cli:-f[{index}]:{Path(extra).name}", Path(extra))
+        for index, extra in enumerate(extra_files)
+    ]
     fragments = []
-    for path in tree_files(root):
-        label = source_label(path, root, source.id)
-        fragments.append((label, load_yaml(path.read_text(encoding="utf-8"), label)))
-    for index, extra in enumerate(extra_files):
-        path = Path(extra)
-        label = source_label(path, root, source.id, index)
-        fragments.append((label, load_yaml(path.read_text(encoding="utf-8"), label)))
-    return merge_fragments(fragments, root=root, source=source)
+    lines: dict[str, dict[KeyPath, int]] = {}
+    for label, path in labelled:
+        data, lines[label] = load_yaml_lines(path.read_text(encoding="utf-8"), label)
+        fragments.append((label, data))
+    return merge_fragments(fragments, root=root, source=source, lines=lines)

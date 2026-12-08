@@ -298,12 +298,12 @@ def resolved() -> ResolvedRun:
 
 
 def test_run_record_round_trips_and_checks_the_payload_hash(resolved):
-    request = RunRequest(
+    request = RunRequest.session(
+        "setup-a",
+        "sub_m0000001_001",
+        "sequence",
         run_id=SESSION_UUID,
-        setup="setup-a",
-        subject="sub_m0000001_001",
-        task="sequence",
-        sets=["run:n_trials=5"],
+        sets=["tasks.sequence.n_trials=5"],
     )
     record = RunRecord(request=request, resolved=resolved)
     back = RunRecord.from_json(record.to_json())
@@ -317,7 +317,7 @@ def test_run_record_round_trips_and_checks_the_payload_hash(resolved):
 
 
 def test_run_record_refuses_another_run(resolved):
-    request = RunRequest(run_id=str(uuid.uuid4()), setup="setup-a")
+    request = RunRequest.check_run("setup-a", run_id=str(uuid.uuid4()))
     with pytest.raises(ValidationError, match="run_id"):
         RunRecord(request=request, resolved=resolved)
 

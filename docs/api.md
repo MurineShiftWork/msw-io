@@ -146,9 +146,19 @@ file models (`model` + `schema_version`). The config and session models build on
       members: true
       show_source: false
 
+::: murineshiftwork.config.request
+    options:
+      members: [parse_set]
+      show_source: false
+
 ::: murineshiftwork.config.resolve
     options:
       members: [resolve, check_reference, defaults_sha256]
+      show_source: false
+
+::: murineshiftwork.config.provenance
+    options:
+      members: [Resolution, Provenance, LeafProvenance, ValueOrigin]
       show_source: false
 
 ::: murineshiftwork.config.canonical

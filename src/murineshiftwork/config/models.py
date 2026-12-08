@@ -1,6 +1,6 @@
 """Config document models (schema version 3).
 
-A document has four sections, each a collection keyed by name:
+A document has five sections, each a collection keyed by name:
 
 - ``machines``: the entities plugged into one host (``devices``, and ``boxes`` as
   attached devices with ports, valves and their calibrations), plus ``os``,
@@ -10,13 +10,16 @@ A document has four sections, each a collection keyed by name:
 - ``setups``: the machine a setup belongs to and the entity it uses for each role.
 - ``tasks``: the task's code ``version``, the roles it requires, site settings and
   named ``modes``.
+- ``procedures``: maintenance and calibration procedures (flush, calibrate): the
+  roles each requires, its settings and named ``presets``.
 - ``subjects``: identity, settings, and ``state`` (machine-written), keyed by the
   subject id.
 
 Authored files are strict: unknown keys are refused everywhere except in a device's
 type-specific fields (which differ per device type and plugin) and in a subject's
 identity, so a typo fails instead of being ignored. Settings are a free-form nested
-mapping with one rule (shared keys plain, task keys under ``tasks.<task>``).
+mapping with one rule (shared keys plain, task keys under ``tasks.<task>``, procedure
+keys under ``procedures.<name>``).
 
 Device types and roles are closed sets: each role a setup fills accepts only certain
 device types (:data:`ROLE_DEVICE_TYPES`), and the ``box`` role takes a box.
@@ -44,13 +47,18 @@ from pydantic import (
 )
 
 from murineshiftwork.components import RewardLine, ValveCalibration
+from murineshiftwork.config.canonical import sha256_hex
 from murineshiftwork.config.ids import EntityKind, check_entity_id, check_subject_key
 
 SCHEMA_VERSION: Final = 3
 """The config schema version this package reads and writes."""
 
-SECTIONS = ("machines", "setups", "tasks", "subjects")
+SECTIONS = ("machines", "setups", "tasks", "procedures", "subjects")
 """Top-level document sections, in the order a config tree is loaded."""
+
+SCOPED_KEYS: Final = ("tasks", "procedures")
+"""Settings keys that hold one block per task or procedure, kept only for the one
+that runs."""
 
 DeviceType = Literal["bpod", "pulsepal", "stage_tower", "scale", "sound", "cameras"]
 """The device types a machine can hold."""
@@ -82,18 +90,20 @@ def _check_settings(value: dict[str, Any]) -> dict[str, Any]:
             "settings.task is not a settings key: task settings go under "
             "settings.tasks.<task name>"
         )
-    tasks = value.get("tasks")
-    if tasks is None:
-        return value
-    if not isinstance(tasks, dict) or not all(
-        isinstance(v, dict) for v in tasks.values()
-    ):
-        raise ValueError("settings.tasks must map task names to mappings")
+    for key in SCOPED_KEYS:
+        blocks = value.get(key)
+        if blocks is None:
+            continue
+        if not isinstance(blocks, dict) or not all(
+            isinstance(v, dict) for v in blocks.values()
+        ):
+            raise ValueError(f"settings.{key} must map names to mappings")
     return value
 
 
 Settings = Annotated[dict[str, Any], AfterValidator(_check_settings)]
-"""Free-form settings: shared keys plain, task keys under ``tasks.<task>``."""
+"""Free-form settings: shared keys plain, task keys under ``tasks.<task>``,
+procedure keys under ``procedures.<name>``."""
 
 
 def _iso_timestamp(value: str) -> str:
@@ -229,6 +239,20 @@ class Task(_Strict):
     modes: dict[str, Settings] = Field(default_factory=dict)
 
 
+class Procedure(_Strict):
+    """A maintenance or calibration procedure run on a setup without a subject.
+
+    ``settings`` are the procedure's own keys (``cycles``, ``open_s``), not the
+    settings envelope; a run finds them at ``settings.procedures.<name>``. A preset
+    is a named block of the same keys applied on top, like a task mode. Which
+    valves a procedure drives comes from the box, never from a preset.
+    """
+
+    requires: list[Role] = Field(default_factory=list)
+    settings: dict[str, Any] = Field(default_factory=dict)
+    presets: dict[str, dict[str, Any]] = Field(default_factory=dict)
+
+
 class Identity(BaseModel):
     """Who a subject is; fields beyond these are kept as given."""
 
@@ -240,10 +264,56 @@ class Identity(BaseModel):
     aliases: list[str] = Field(default_factory=list)
 
 
+class StateMarker(_Strict):
+    """The last run whose state updates were applied to a subject's state.
+
+    Attributes:
+        run_id: that run's id.
+        started_at: its start, with its zone; when two runs conflict, the one
+            that started later wins.
+        revision: the state revision after its updates were applied.
+    """
+
+    run_id: str
+    started_at: str
+    revision: str
+
+    @field_validator("started_at")
+    @classmethod
+    def _aware(cls, value: str) -> str:
+        try:
+            parsed = datetime.fromisoformat(value)
+        except ValueError as exc:
+            raise ValueError(f"{value!r} is not an ISO 8601 date-time") from exc
+        if parsed.tzinfo is None:
+            raise ValueError(f"{value!r} has no time zone")
+        return value
+
+
 class SubjectState(_Strict):
-    """Machine-written state, at the same paths as settings (``tasks.<task>...``)."""
+    """Machine-written state, at the same paths as settings (``tasks.<task>...``).
+
+    ``updated`` marks the last run applied, so a reader can tell whether this
+    cache is behind the runs' ``state.jsonl`` records. It is not part of the
+    state revision.
+    """
 
     tasks: dict[str, dict[str, Any]] = Field(default_factory=dict)
+    updated: StateMarker | None = None
+
+    def revision(self) -> str:
+        """Return the state revision: sha256 of the canonical JSON of ``tasks``."""
+        return state_revision(self.model_dump(mode="json"))
+
+
+def state_revision(state: Mapping[str, Any]) -> str:
+    """Return the revision of a subject's state branch (as JSON data).
+
+    The revision covers ``tasks`` only: the ``updated`` marker records a revision
+    and cannot be part of it. A run carries the revision it resolved with
+    (``ResolvedRun.state_revision``) and its state updates name it as ``basis``.
+    """
+    return sha256_hex({"tasks": state.get("tasks") or {}})
 
 
 class Subject(_Strict):
@@ -267,6 +337,7 @@ class ConfigDocument(_Strict):
     machines: dict[str, Machine] = Field(default_factory=dict)
     setups: dict[str, Setup] = Field(default_factory=dict)
     tasks: dict[str, Task] = Field(default_factory=dict)
+    procedures: dict[str, Procedure] = Field(default_factory=dict)
     subjects: dict[str, Subject] = Field(default_factory=dict)
 
     @field_validator("subjects")

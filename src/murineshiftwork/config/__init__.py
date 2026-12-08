@@ -5,10 +5,16 @@ Typical use::
     from murineshiftwork.config import RunRequest, load_config, resolve
 
     config = load_config("path/to/config", source=RunSource(revision="<commit>"))
-    request = RunRequest.session(setup="a", subject="abc002_m0002", task="task-a")
-    run = resolve(config, request, package_defaults=defaults, task_version=3)
+    request = RunRequest.session(
+        "a", "abc002_m0002", "task-a", sets=["setup:barcode.bits=20"]
+    )
+    run, provenance = resolve(config, request, package_defaults=defaults)
     payload = run.to_json()  # send to the executing host
     same = ResolvedRun.from_json(payload)  # checks versions and the content hash
+    provenance["/settings/barcode/bits"].origin  # level, file, key path
+
+The resolved run is the payload; its provenance is a separate object
+(:class:`Provenance`) that never enters the payload or its hash.
 
 Three rules hold throughout:
 
@@ -47,19 +53,34 @@ from murineshiftwork.config.models import (
     Identity,
     Machine,
     Port,
+    Procedure,
     Settings,
     Setup,
+    StateMarker,
     Subject,
     SubjectState,
     Task,
     Valve,
+    state_revision,
+)
+from murineshiftwork.config.provenance import (
+    LeafProvenance,
+    OriginKind,
+    Provenance,
+    Resolution,
+    ValueOrigin,
+    payload_leaves,
 )
 from murineshiftwork.config.request import (
+    OVERRIDE_LEVELS,
     ContainerRef,
+    FileRef,
     GroupRef,
+    OverrideLevel,
     RunKind,
     RunRequest,
     new_run_id,
+    parse_set,
 )
 from murineshiftwork.config.resolve import defaults_sha256, resolve
 from murineshiftwork.config.run import (
@@ -69,16 +90,17 @@ from murineshiftwork.config.run import (
     PAYLOAD_VERSION,
     EntityRef,
     Level,
+    ProcedureRef,
     ResolvedMachine,
     ResolvedRun,
     RunSource,
-    Source,
     TaskRef,
 )
 from murineshiftwork.config.strict_yaml import load_yaml
 
 __all__ = [
     "DEVICE_TYPES",
+    "OVERRIDE_LEVELS",
     "HASH_SCOPE",
     "INHERIT",
     "KNOWN_FEATURES",
@@ -114,7 +136,6 @@ __all__ = [
     "SchemaVersionError",
     "Settings",
     "Setup",
-    "Source",
     "Subject",
     "SubjectState",
     "Task",
@@ -131,4 +152,17 @@ __all__ = [
     "new_run_id",
     "resolve",
     "sha256_hex",
+    "state_revision",
+    "payload_leaves",
+    "parse_set",
+    "FileRef",
+    "LeafProvenance",
+    "OriginKind",
+    "OverrideLevel",
+    "Procedure",
+    "ProcedureRef",
+    "Provenance",
+    "Resolution",
+    "StateMarker",
+    "ValueOrigin",
 ]
