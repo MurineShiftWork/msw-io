@@ -1,0 +1,7 @@
+---
+default:
+  curriculum: {enabled: true}
+mode:
+  mode_x:
+    trial: {rewards_ul: [0, 0, 0, 3]}
+    curriculum: {enabled: false}
