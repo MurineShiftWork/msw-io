@@ -18,6 +18,7 @@ Sessions of the v2 era (``msw_format_version: 2``, ``.msw.df.jsonl``) are not re
 these models; ``murineshiftwork.readers`` reads them as before.
 """
 
+from murineshiftwork.config.request import FileRef, RunRequest
 from murineshiftwork.session_model.base import (
     READ_CONTEXT,
     DataModel,
@@ -28,12 +29,7 @@ from murineshiftwork.session_model.base import (
     loads_strict,
     strict_json,
 )
-from murineshiftwork.session_model.run_record import (
-    BoundRecord,
-    FileRef,
-    RunRecord,
-    RunRequest,
-)
+from murineshiftwork.session_model.run_record import BoundRecord, RunRecord
 from murineshiftwork.session_model.session import (
     SESSION_FILES,
     ConfigRef,

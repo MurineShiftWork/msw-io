@@ -187,3 +187,38 @@ def load_yaml(text: str, label: str) -> Any:
         raise ConfigSyntaxError(f"{label}: {exc}") from exc
     finally:
         loader.dispose()
+
+
+def load_yaml_lines(text: str, label: str) -> tuple[Any, dict[tuple[str, ...], int]]:
+    """Parse one YAML document strictly and return it with the line of every key.
+
+    The line map has the key path of every mapping key (keys written as strings,
+    as the merge spells them) to its 1-based line, so provenance can say where in
+    a file a value was written. List items have no line of their own; the line of
+    the key holding the list stands for them.
+
+    Raises:
+        ConfigSyntaxError: as :func:`load_yaml`.
+    """
+    loader = StrictLoader(text)
+    loader.name = label
+    try:
+        node = loader.get_single_node()
+        if node is None:
+            return None, {}
+        data = loader.construct_document(node)
+    except yaml.YAMLError as exc:
+        raise ConfigSyntaxError(f"{label}: {exc}") from exc
+    finally:
+        loader.dispose()
+    lines: dict[tuple[str, ...], int] = {}
+
+    def walk(node: Node, path: tuple[str, ...]) -> None:
+        if isinstance(node, MappingNode):
+            for key_node, value_node in node.value:
+                key = (*path, str(key_node.value))
+                lines[key] = key_node.start_mark.line + 1
+                walk(value_node, key)
+
+    walk(node, ())
+    return data, lines

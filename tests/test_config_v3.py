@@ -21,6 +21,7 @@ from config_v3_support import (
     S2,
     TREE,
     request,
+    resolution_of,
     run_of,
     settings_levels,
 )
@@ -63,7 +64,7 @@ def test_loader_reads_sections_in_order(config):
     assert config.files[-1] == f"subjects/{S2}.yaml"
     assert [f.split("/")[0] for f in config.files] == sorted(
         (f.split("/")[0] for f in config.files),
-        key=["machines", "setups", "tasks", "subjects"].index,
+        key=["machines", "setups", "tasks", "procedures", "subjects"].index,
     )
     assert set(config.document.setups) == {"setup-a", "setup-b", "setup-c", "setup-d"}
     assert config.sources[("setups", "setup-a", "machine")] == "setups/setup-a.yaml"
@@ -78,7 +79,7 @@ def test_extra_file_wins_and_is_labelled(tmp_path):
     )
     loaded = load_config(TREE, [outside])
     assert loaded.document.machines["machine-b"].os == "linux-test"
-    assert loaded.sources[("machines", "machine-b", "os")] == "extra[0]:override.yaml"
+    assert loaded.sources[("machines", "machine-b", "os")] == "cli:-f[0]:override.yaml"
 
 
 def test_merge_replaces_subtree_and_its_provenance():
@@ -126,8 +127,8 @@ def test_devices_keep_type_specific_fields(config):
 
 
 def test_setup_a_s1_task_a(config):
-    run = run_of(config, "setup-a", S1, "task_a")
-    assert settings_levels(run) == {
+    run, prov = resolution_of(config, "setup-a", S1, "task_a")
+    assert settings_levels(run, prov) == {
         "/barcode/bit_duration_ms": (35.0, "defaults"),
         "/barcode/bits": (20, "defaults"),
         "/sound/reward/frequency": (10000, "subject"),
@@ -159,7 +160,7 @@ def test_setup_a_s1_task_a(config):
     assert run.secrets_required == ("labwatch_token",)
     assert run.source == RunSource(revision="rev-1")
     assert run.run_id == RUN_ID
-    prov = run.provenance
+    prov = prov
     assert prov["/settings/tasks/task_a/curriculum/enabled"].file == "tasks/task_a.yaml"
     assert prov["/settings/barcode/bits"].file is None
     assert prov["/boxes/box-a/valves/2/calibration/points"].file == (
@@ -171,8 +172,10 @@ def test_setup_a_s1_task_a(config):
 
 def test_setup1_s2_task_b_habituation_with_override(config):
     overrides = {"tasks": {PS: {"n_max_trials": 100}}}
-    run = run_of(config, "setup-c", S2, PS, mode="habituation", overrides=overrides)
-    levels = settings_levels(run)
+    run, prov = resolution_of(
+        config, "setup-c", S2, PS, mode="habituation", overrides=overrides
+    )
+    levels = settings_levels(run, prov)
     # A subject wins over a mode; the run wins over both.
     assert levels[f"/tasks/{PS}/reward_amount_ul"] == (2.5, "subject")
     assert levels[f"/tasks/{PS}/n_max_trials"] == (100, "run")
@@ -187,19 +190,17 @@ def test_setup1_s2_task_b_habituation_with_override(config):
     assert len(levels) == 20
     # Option (b): the subject's task_a block does not reach this task.
     assert set(run.settings["tasks"]) == {PS}
-    mode_src = run.provenance[f"/settings/tasks/{PS}/probabilities"]
+    mode_src = prov[f"/settings/tasks/{PS}/probabilities"]
     assert mode_src.file == "tasks/task_b.yaml"
-    assert run.provenance[f"/settings/tasks/{PS}/n_max_trials"].file is None
+    assert prov[f"/settings/tasks/{PS}/n_max_trials"].file is None
     # Referenced camera config is inlined, with its hash and source.
     cams = run.devices["cams-1"]
     assert cams["config"]["file"] == "device_configs/cameras/setup-c.cameras.yaml"
     assert set(cams["config"]["content"]["cameras"]) == {"face", "body"}
     assert len(cams["config"]["content_sha256"]) == 64
-    src = run.provenance["/devices/cams-1/config/content/cameras/face/fps"]
+    src = prov["/devices/cams-1/config/content/cameras/face/fps"]
     assert src.file == "device_configs/cameras/setup-c.cameras.yaml"
-    assert run.provenance["/devices/cams-1/config/file"].file == (
-        "machines/machine-b.yaml"
-    )
+    assert prov["/devices/cams-1/config/file"].file == ("machines/machine-b.yaml")
     assert run.secrets_required == ("logagent_token",)
     assert set(run.devices) == {"bpod-1", "stage-1", "scale-1", "speaker-1", "cams-1"}
     check_golden("setup-c__s2__task_b__habituation", run)
@@ -232,15 +233,15 @@ def test_unknown_names(config, setup, subject, mode, match):
 
 def test_bare_document_resolves_without_files(config):
     doc = ConfigDocument.model_validate(config.document.model_dump(mode="json"))
-    run = resolve(doc, request("setup-a", S1, "task_a"))
-    assert all(src.file is None for src in run.provenance.values())
+    run, prov = resolve(doc, request("setup-a", S1, "task_a"))
+    assert all(src.file is None for src in prov.values())
     assert run.settings["tasks"]["task_a"]["curriculum"]["enabled"] is True
 
 
 def test_source_id_prefixes_provenance_and_packages_are_recorded():
     loaded = load_config(TREE, source=RunSource(kind="git", id="configs"))
-    run = run_of(loaded, "setup-a", S1, "task_a")
-    src = run.provenance["/settings/calibration_policy/stale_days"]
+    run, prov = resolution_of(loaded, "setup-a", S1, "task_a")
+    src = prov["/settings/calibration_policy/stale_days"]
     assert src.file == "configs:setups/setup-a.yaml"
     assert run.packages == {"msw-io": "0.0.0", "task-package": "1.0.0"}
     assert run.source.kind == "git"

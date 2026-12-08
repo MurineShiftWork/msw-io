@@ -2,7 +2,9 @@
 
 ``run.json`` (model ``msw.run``) is what was asked: the run request as the requester
 sent it and the resolved run verbatim, so an ad hoc ``--set`` is visible as such and
-the payload can be checked against its hash. ``bound.json`` (model ``msw.bound_run``)
+the payload can be checked against its hash. The resolved run carries where each of
+its values came from (outside its hash); what each value replaced is not stored, it
+is recomputed from the config when asked. ``bound.json`` (model ``msw.bound_run``)
 is what the executing host derived when it bound the run: device nodes, expanded
 paths, service endpoints, valve open times, its own package versions. It names the
 secrets it used and where each came from, never their values.
@@ -19,46 +21,16 @@ from typing import Any, Literal, Self
 from pydantic import AwareDatetime, Field, model_validator
 
 from murineshiftwork.components import register
-from murineshiftwork.config import ResolvedRun, canonical_json
+from murineshiftwork.config import (
+    ResolvedRun,
+    RunRequest,
+    canonical_json,
+)
 from murineshiftwork.session_model.base import (
-    DataModel,
     UuidStr,
     VersionedFile,
     loads_strict,
 )
-
-
-class FileRef(DataModel):
-    """A file given to the run (``-f``), by path as given and content hash."""
-
-    path: str
-    sha256: str
-
-
-class RunRequest(DataModel):
-    """What the requester asked for. Placeholder until the config package has its
-    own ``RunRequest``; then this class is replaced by an import of that one.
-
-    Attributes:
-        kind: ``session``, ``procedure`` or ``check``.
-        run_id: the run's id, made by the requester; the idempotency key.
-        sets: ``--set`` values as given (``[level:]key=value``).
-        files: ``-f`` files with their content hashes.
-        container, parent_run_id, group: placeholders; one run is one subject
-            in one box.
-    """
-
-    kind: Literal["session", "procedure", "check"] = "session"
-    run_id: UuidStr
-    setup: str
-    subject: str | None = None
-    task: str | None = None
-    mode: str | None = None
-    sets: list[str] = Field(default_factory=list)
-    files: list[FileRef] = Field(default_factory=list)
-    container: str | None = None
-    parent_run_id: str | None = None
-    group: dict[str, Any] | None = None
 
 
 @register
@@ -72,7 +44,7 @@ class RunRecord(VersionedFile):
 
     @model_validator(mode="after")
     def _same_run(self) -> Self:
-        if self.resolved.run_id not in (None, self.request.run_id):
+        if self.resolved.run_id != self.request.run_id:
             raise ValueError(
                 f"request run_id {self.request.run_id} differs from the resolved "
                 f"run's {self.resolved.run_id}"

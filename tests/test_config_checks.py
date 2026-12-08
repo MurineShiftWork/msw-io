@@ -8,7 +8,16 @@ import shutil
 from pathlib import Path
 
 import pytest
-from config_v3_support import PS, S1, S2, TREE, request, run_of, settings_levels
+from config_v3_support import (
+    PS,
+    S1,
+    S2,
+    TREE,
+    request,
+    resolution_of,
+    run_of,
+    settings_levels,
+)
 
 from murineshiftwork.config import (
     INHERIT,
@@ -222,7 +231,7 @@ def test_task_block_of_an_installed_task_is_accepted(config):
     )
     with pytest.raises(UnknownNameError, match="other_task"):
         resolve(config, req)
-    run = resolve(config, req, known_tasks=["other_task"])
+    run = resolve(config, req, known_tasks=["other_task"]).run
     assert set(run.settings["tasks"]) == {"task_a"}
 
 
@@ -244,14 +253,14 @@ def test_unscoped_task_settings_are_refused():
 
 
 def test_null_is_a_value_at_every_level(config):
-    run = run_of(
+    run, prov = resolution_of(
         config,
         "setup-c",
         S2,
         PS,
         overrides={"barcode": {"bit_duration_ms": None}, "new_key": None},
     )
-    levels = settings_levels(run)
+    levels = settings_levels(run, prov)
     assert levels["/barcode/bit_duration_ms"] == (None, "run")
     assert levels["/new_key"] == (None, "run")
 
@@ -263,11 +272,9 @@ def test_null_from_a_later_file_replaces(tmp_path):
         "      sound: {reward: {frequency: null}}\n",
         encoding="utf-8",
     )
-    run = run_of(load_config(TREE, [override]), "setup-a", S1, "task_a")
+    run, prov = resolution_of(load_config(TREE, [override]), "setup-a", S1, "task_a")
     assert run.settings["sound"]["reward"]["frequency"] is None
-    assert run.provenance["/settings/sound/reward/frequency"].file == (
-        "extra[0]:override.yaml"
-    )
+    assert prov["/settings/sound/reward/frequency"].file == ("cli:-f[0]:override.yaml")
 
 
 def test_inherit_in_a_later_file_shows_the_level_below(tmp_path):
@@ -280,8 +287,8 @@ def test_inherit_in_a_later_file_shows_the_level_below(tmp_path):
     )
     loaded = load_config(TREE, [override])
     assert "box-b" not in loaded.document.machines["machine-a"].boxes
-    run = run_of(loaded, "setup-a", S1, "task_a")
-    levels = settings_levels(run)
+    run, prov = resolution_of(loaded, "setup-a", S1, "task_a")
+    levels = settings_levels(run, prov)
     assert levels["/sound/reward/frequency"] == (-1, "task")
     assert levels["/sound/reward/amplitude"] == (0.15, "task")
     assert levels["/sound/reward/duration_s"] == (0.1, "subject")
@@ -289,14 +296,14 @@ def test_inherit_in_a_later_file_shows_the_level_below(tmp_path):
 
 
 def test_inherit_at_the_run_level_keeps_the_level_below(config):
-    run = run_of(
+    run, prov = resolution_of(
         config,
         "setup-a",
         S1,
         "task_a",
         overrides={"sound": {"reward": {"frequency": INHERIT}}, "absent": INHERIT},
     )
-    levels = settings_levels(run)
+    levels = settings_levels(run, prov)
     assert levels["/sound/reward/frequency"] == (10000, "subject")
     assert "/absent" not in levels
 

@@ -2,26 +2,37 @@
 
 Resolution is pure apart from the optional reference hook: it reads no host state, no
 host file and no environment, so the same document and request give the same
-``ResolvedRun`` on any host.
+``ResolvedRun`` on any host. It returns a :class:`~.provenance.Resolution`: the run
+and, beside it, the provenance of every payload leaf.
 
 Order of work:
 
-1. Select the setup, its machine, the task (a task without a site entry resolves
-   from package defaults alone) and the subject.
-2. Check, before anything is built, that the setup can serve the task: every role
-   the task requires is filled; each role is filled by an entity of an accepted
-   type (the ``box`` role by a box, every other role by a device of a type in
-   :data:`~murineshiftwork.config.models.ROLE_DEVICE_TYPES`); every liquid-reward
-   port of the box has a calibrated valve; and every ``settings.tasks.<t>`` block
-   taking part in the run names a known task.
+1. Select the setup, its machine and what the request names: for a session the task
+   (a task without a site entry resolves from package defaults alone) and the
+   subject; for a procedure the procedure and its preset; for a check nothing more.
+2. Check, before anything is built, that the setup can serve the run: every role the
+   task or procedure requires is filled; each role is filled by an entity of an
+   accepted type (the ``box`` role by a box, every other role by a device of a type
+   in :data:`~murineshiftwork.config.models.ROLE_DEVICE_TYPES`); for a session,
+   every liquid-reward port of the box has a calibrated valve (a calibration
+   procedure runs before there is one); and every ``settings.tasks.<t>`` and
+   ``settings.procedures.<p>`` block taking part in the run names a known one.
 3. Inline the files that selected devices reference (:data:`FILE_REFERENCES`), so
    the payload carries no file references.
-4. Merge settings by level: package defaults < machine < setup < task < mode <
-   subject < run. At every level only the running task's ``tasks.<task>`` block is
-   kept (shared keys plain, task keys under the task's name), so one task's settings
-   never reach another. ``null`` is a value; the inherit marker keeps the level
-   below.
-5. Collect secret names, record provenance and package versions, and hash.
+4. Merge settings by level (:data:`~murineshiftwork.config.run.Level`):
+
+   - session: package defaults < machine < setup < task < mode < subject < run;
+   - procedure: package defaults < machine < setup < procedure < preset < run;
+   - check: machine < setup < run.
+
+   A request's ``level_overrides`` merge right after the config of their level. At
+   every level only the running task's ``tasks.<task>`` block, or the running
+   procedure's ``procedures.<name>`` block, is kept; one task's or procedure's
+   settings never reach another run. ``null`` is a value; the inherit marker keeps
+   the level below. A procedure's own settings (``procedures.<p>.settings``, its
+   presets and its package defaults) are flat and land at
+   ``settings.procedures.<p>``.
+5. Collect secret names, package versions and hash; record provenance.
 
 **File references** are relative to the config root, whichever file holds them, so
 a one-file config and the same config split over many files inline the same files.
@@ -35,9 +46,10 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import TypeAdapter, ValidationError
 
@@ -48,9 +60,12 @@ from murineshiftwork.config.errors import (
     UnknownNameError,
     UnresolvedReferenceError,
 )
+from murineshiftwork.config.frozen import FrozenDict
 from murineshiftwork.config.loader import LoadedConfig
 from murineshiftwork.config.merge import (
+    History,
     KeyPath,
+    Replaced,
     deep_merge,
     iter_leaves,
     to_jsonable,
@@ -59,18 +74,27 @@ from murineshiftwork.config.merge import (
 from murineshiftwork.config.models import (
     BOX_ROLE,
     ROLE_DEVICE_TYPES,
+    SCOPED_KEYS,
     ConfigDocument,
+    Procedure,
     Settings,
+    Subject,
     Task,
+)
+from murineshiftwork.config.provenance import (
+    LeafProvenance,
+    Provenance,
+    Resolution,
+    ValueOrigin,
 )
 from murineshiftwork.config.request import RunRequest
 from murineshiftwork.config.run import (
     EntityRef,
     Level,
+    ProcedureRef,
     ResolvedMachine,
     ResolvedRun,
     RunSource,
-    Source,
     TaskRef,
 )
 from murineshiftwork.config.strict_yaml import load_yaml
@@ -85,6 +109,13 @@ MSW_IO_DIST = "msw-io"
 
 _DRIVE = re.compile(r"^[A-Za-z]:")
 _SETTINGS = TypeAdapter(Settings)
+CLI_SET = "cli:--set"
+"""Origin of a value from the request's overrides (``--set``, at any level)."""
+
+_REQUEST_FIELDS = frozenset(
+    {"kind", "run_id", "container", "parent_run_id", "group", "mode", "checks"}
+)
+"""Payload fields copied from the request unchanged."""
 
 
 def check_reference(reference: str) -> PurePosixPath:
@@ -145,17 +176,27 @@ def file_reference_loader(root: str | Path) -> ReferenceLoader:
     return load
 
 
-def scope_settings(settings: Mapping[str, Any] | None, task: str) -> dict[str, Any]:
-    """Return settings with only the running task's ``tasks.<task>`` block kept."""
-    out = {k: v for k, v in (settings or {}).items() if k != "tasks"}
-    block = ((settings or {}).get("tasks") or {}).get(task)
-    if block is not None:
-        out["tasks"] = {task: block}
+def scope_settings(
+    settings: Mapping[str, Any] | None,
+    task: str | None = None,
+    procedure: str | None = None,
+) -> dict[str, Any]:
+    """Return settings with only the running task's or procedure's block kept.
+
+    Every other ``tasks.<t>`` and ``procedures.<p>`` block is dropped; with neither
+    given (a check run) both keys are.
+    """
+    settings = settings or {}
+    out = {k: v for k, v in settings.items() if k not in SCOPED_KEYS}
+    for key, name in (("tasks", task), ("procedures", procedure)):
+        block = (settings.get(key) or {}).get(name) if name is not None else None
+        if block is not None:
+            out[key] = {name: block}
     return out
 
 
 def defaults_sha256(package_defaults: Mapping[str, Any]) -> str:
-    """Return the hash of a task package's level-0 defaults, as runs record it.
+    """Return the hash of a package's level-0 defaults, as runs record it.
 
     The executing host compares this with the hash of its own installed defaults.
     """
@@ -167,30 +208,44 @@ def resolve(
     request: RunRequest,
     *,
     package_defaults: Mapping[str, Any] | None = None,
+    package_presets: Mapping[str, Mapping[str, Any]] | None = None,
     task_version: int | None = None,
     package_versions: Mapping[str, str] | None = None,
+    package: str | None = None,
     known_tasks: Iterable[str] = (),
+    known_procedures: Iterable[str] = (),
     source: RunSource | None = None,
     resolved_by: str = "local",
     load_reference: ReferenceLoader | None = None,
     file_references: Mapping[str, tuple[str, ...]] = FILE_REFERENCES,
-) -> ResolvedRun:
-    """Resolve one session request into a self-contained, hashed payload.
+) -> Resolution:
+    """Resolve one request into a self-contained, hashed payload and its provenance.
 
     Args:
         config: the config, either as loaded (with sources, root and source)
-            or as a bare document (provenance then has levels but no files).
-        request: what to run; its ``overrides`` are the run level.
-        package_defaults: the task package's own settings, the lowest level.
+            or as a bare document (provenance then has levels and keys but no
+            files).
+        request: what to run; its ``level_overrides`` and ``overrides`` are
+            merged at their levels.
+        package_defaults: the lowest level. For a session, the task package's
+            settings (the settings envelope); for a procedure, the procedure's
+            own flat settings. A check has none.
+        package_presets: a procedure's presets from its package; a preset of the
+            same name in the config is merged on top of it.
         task_version: the version of the task's trial logic, from the task
             package. A ``version`` in the document's task entry is used when
             this is not given.
         package_versions: distribution name to version of the packages used to
             resolve (the task package); the installed msw-io version is added
             unless given here.
+        package: distribution name of the package that supplies
+            ``package_defaults``; with its version in ``package_versions`` the
+            provenance origin of a default reads ``pkg:<dist>==<version>:<name>``.
         known_tasks: task names known besides the document's (installed task
-            packages). When given, the running task must be one of them or have
+            packages). When given, a session's task must be one of them or have
             a document entry.
+        known_procedures: procedure names known besides the document's. A
+            procedure must be one of them or have a document entry.
         source: where the config came from; defaults to the loaded config's.
         resolved_by: ``local`` or the name of the resolving server.
         load_reference: hook that inlines referenced files; defaults to reading
@@ -198,111 +253,200 @@ def resolve(
         file_references: device fields that hold a file reference, by type.
 
     Raises:
-        ConfigError: for a request of a kind that does not resolve yet, invalid
-            package defaults, or a task version that conflicts with the document.
+        ConfigError: for invalid package defaults, or a task version that
+            conflicts with the document.
         UnknownNameError: for an undefined setup, machine, subject, mode, task,
-            entity named in ``uses``, or ``settings.tasks.<t>`` block.
+            procedure, preset, entity named in ``uses``, or settings block.
         RequirementError: when a required role is not filled, a role is filled by
-            an entity of the wrong type, or a liquid-reward port of the box has no
-            calibrated valve.
+            an entity of the wrong type, or (for a session) a liquid-reward port
+            of the box has no calibrated valve.
         UnresolvedReferenceError: when a referenced file cannot be inlined.
     """
-    if request.kind != "session":
-        raise ConfigError(f"runs of kind {request.kind!r} do not resolve yet")
-    assert request.subject is not None and request.task is not None
-    subject, task, setup, mode = (
-        request.subject,
-        request.task,
-        request.setup,
-        request.mode,
-    )
     if isinstance(config, LoadedConfig):
-        doc, sources = config.document, config.sources
+        doc, sources, history = config.document, config.sources, config.history
+        line_of: Callable[[str | None, KeyPath], int | None] = config.line
         source = source or config.source
         if load_reference is None and config.root is not None:
             load_reference = file_reference_loader(config.root)
     else:
-        doc, sources = config, {}
+        doc, sources, history = config, {}, {}
+        line_of = _no_line
+    source = source or RunSource()
 
-    setup_cfg = _pick(doc.setups, setup, "setup")
+    setup_name = request.setup
+    setup_cfg = _pick(doc.setups, setup_name, "setup")
     machine_name = setup_cfg.machine
-    machine_cfg = _pick(doc.machines, machine_name, f"machine (of setup {setup!r})")
-    subject_cfg = _pick(doc.subjects, subject, "subject")
-    extra_tasks = set(known_tasks)
-    if extra_tasks and task not in doc.tasks and task not in extra_tasks:
-        raise UnknownNameError(f"unknown task {task!r}")
-    task_cfg = doc.tasks.get(task, Task())
-    if mode is not None and mode not in task_cfg.modes:
-        raise UnknownNameError(
-            f"task {task!r} has no mode {mode!r} (modes: {sorted(task_cfg.modes)})"
-        )
-    version_used = _task_version(task, task_cfg, task_version)
-    defaults = _validated_settings(package_defaults, "package defaults")
-
-    _check_roles(setup, setup_cfg.uses, task, task_cfg.requires, machine_cfg)
-
-    levels: list[tuple[Level, Mapping[str, Any] | None, KeyPath | None]] = [
-        ("defaults", defaults, None),
-        ("machine", machine_cfg.settings, ("machines", machine_name, "settings")),
-        ("setup", setup_cfg.settings, ("setups", setup, "settings")),
-        ("task", task_cfg.settings, ("tasks", task, "settings")),
-    ]
-    if mode is not None:
-        levels.append(("mode", task_cfg.modes[mode], ("tasks", task, "modes", mode)))
-    levels += [
-        ("subject", subject_cfg.settings, ("subjects", subject, "settings")),
-        ("run", request.overrides, None),
-    ]
-    _check_task_blocks(levels, task, set(doc.tasks) | extra_tasks | {task})
-
-    provenance: dict[KeyPath, Source] = {}
-
-    def copy_sources(
-        doc_prefix: KeyPath, payload_prefix: KeyPath, level: Level
-    ) -> None:
-        n = len(doc_prefix)
-        for key, label in sources.items():
-            if key[:n] == doc_prefix:
-                provenance[payload_prefix + key[n:]] = Source(level=level, file=label)
-
+    machine_cfg = _pick(
+        doc.machines, machine_name, f"machine (of setup {setup_name!r})"
+    )
     m_path: KeyPath = ("machines", machine_name)
+    s_path: KeyPath = ("setups", setup_name)
+    known = {
+        "tasks": set(doc.tasks) | set(known_tasks),
+        "procedures": set(doc.procedures) | set(known_procedures),
+    }
+
+    task: str | None = None
+    procedure: str | None = None
+    subject_cfg: Subject | None = None
+    version_used: int | None = None
+    requires: list[str] = []
+    levels: list[_Block] = []
+    defaults_hash: str | None = None
+    machine_level = _Block(
+        "machine", "config", machine_cfg.settings, (*m_path, "settings")
+    )
+    setup_level = _Block("setup", "config", setup_cfg.settings, (*s_path, "settings"))
+
+    if request.kind == "session":
+        assert request.task is not None and request.subject is not None
+        task = request.task
+        subject_cfg = _pick(doc.subjects, request.subject, "subject")
+        if known_tasks and task not in known["tasks"]:
+            raise UnknownNameError(f"unknown task {task!r}")
+        known["tasks"].add(task)
+        task_cfg = doc.tasks.get(task, Task())
+        if request.mode is not None and request.mode not in task_cfg.modes:
+            raise UnknownNameError(
+                f"task {task!r} has no mode {request.mode!r} "
+                f"(modes: {sorted(task_cfg.modes)})"
+            )
+        version_used = _task_version(task, task_cfg, task_version)
+        requires = list(task_cfg.requires)
+        defaults = _validated_settings(package_defaults, "package defaults")
+        t_path: KeyPath = ("tasks", task)
+        levels = [
+            _Block("defaults", "package", defaults),
+            machine_level,
+            setup_level,
+            _Block("task", "config", task_cfg.settings, (*t_path, "settings")),
+        ]
+        if request.mode is not None:
+            levels.append(
+                _Block(
+                    "mode",
+                    "config",
+                    task_cfg.modes[request.mode],
+                    (*t_path, "modes", request.mode),
+                )
+            )
+        levels.append(
+            _Block(
+                "subject",
+                "config",
+                subject_cfg.settings,
+                ("subjects", request.subject, "settings"),
+            )
+        )
+        if defaults is not None:
+            defaults_hash = defaults_sha256(defaults)
+    elif request.kind == "procedure":
+        assert request.procedure is not None
+        procedure = request.procedure
+        if procedure not in known["procedures"]:
+            raise UnknownNameError(
+                f"unknown procedure {procedure!r} "
+                f"(defined: {sorted(known['procedures'])})"
+            )
+        proc_cfg = doc.procedures.get(procedure, Procedure())
+        presets = set(proc_cfg.presets) | set(package_presets or {})
+        if request.preset is not None and request.preset not in presets:
+            raise UnknownNameError(
+                f"procedure {procedure!r} has no preset {request.preset!r} "
+                f"(presets: {sorted(presets)})"
+            )
+        requires = list(proc_cfg.requires)
+        p_path: KeyPath = ("procedures", procedure)
+
+        def nested(level: Level, kind: _Kind, flat: Any, key: KeyPath) -> _Block:
+            block = {"procedures": {procedure: to_jsonable(flat or {})}}
+            return _Block(level, kind, block, key, nest_strip=2)
+
+        levels = [
+            nested("defaults", "package", package_defaults, ()),
+            machine_level,
+            setup_level,
+            nested("procedure", "config", proc_cfg.settings, (*p_path, "settings")),
+        ]
+        preset = request.preset
+        if preset is not None and preset in (package_presets or {}):
+            flat = (package_presets or {})[preset]
+            levels.append(nested("preset", "package", flat, ("presets", preset)))
+        if preset is not None and preset in proc_cfg.presets:
+            levels.append(
+                nested(
+                    "preset",
+                    "config",
+                    proc_cfg.presets[preset],
+                    (*p_path, "presets", preset),
+                )
+            )
+        if package_defaults is not None or package_presets is not None:
+            defaults_hash = defaults_sha256(
+                {"settings": package_defaults or {}, "presets": package_presets or {}}
+            )
+    else:
+        levels = [machine_level, setup_level]
+    levels.append(_Block("run", "request", request.overrides, ("overrides",)))
+    for level, block in request.level_overrides.items():
+        at = max(i for i, b in enumerate(levels) if b.level == level) + 1
+        levels.insert(at, _Block(level, "request", block, ("level_overrides", level)))
+
+    _check_roles(
+        setup_name,
+        setup_cfg.uses,
+        task or procedure or "check",
+        requires,
+        machine_cfg,
+        calibrated=request.kind == "session",
+    )
+    _check_scoped_blocks(levels, known)
+
+    # --- settings by level -----------------------------------------------------
+    name = task or procedure or ""
+    pkg_origin = f"pkg:{name}"
+    if package is not None:
+        dist_version = (package_versions or {}).get(package)
+        pkg_origin = (
+            f"pkg:{package}=={dist_version}:{name}"
+            if dist_version
+            else (f"pkg:{package}:{name}")
+        )
+    trace = _Trace(sources, history, line_of, pkg_origin)
+    settings: dict[str, Any] = {}
+    settings_label: dict[KeyPath, _Label] = {}
+    settings_history: History[_Label] = {}
+    for block in levels:
+        deep_merge(
+            settings,
+            to_jsonable(scope_settings(block.settings, task, procedure)),
+            settings_label,
+            block.labeller(trace),
+            inherit="keep",
+            history=settings_history,
+        )
+    if task is not None:
+        settings.setdefault("tasks", {}).setdefault(task, {})
+    if procedure is not None:
+        settings.setdefault("procedures", {}).setdefault(procedure, {})
+
+    # --- entities --------------------------------------------------------------
     devices: dict[str, Any] = {}
     boxes: dict[str, Any] = {}
+    inlined: dict[KeyPath, str] = {}
     for role, name in setup_cfg.uses.items():
         if role == BOX_ROLE:
-            copy_sources((*m_path, "boxes", name), ("boxes", name), "machine")
             boxes[name] = machine_cfg.boxes[name].model_dump(
                 mode="json", exclude_unset=True
             )
         elif name not in devices:
-            copy_sources((*m_path, "devices", name), ("devices", name), "machine")
             devices[name] = _inline_device(
                 name,
                 machine_cfg.devices[name].model_dump(mode="json", exclude_unset=True),
                 load_reference,
                 file_references,
-                provenance,
+                inlined,
             )
-
-    for key in ("id", "os", "paths", "services"):
-        copy_sources((*m_path, key), ("machine", key), "machine")
-    copy_sources(("setups", setup, "id"), ("setup", "id"), "setup")
-    copy_sources(("setups", setup, "uses"), ("uses",), "setup")
-    copy_sources(("tasks", task, "version"), ("task", "version"), "task")
-    copy_sources(("tasks", task, "requires"), ("requires",), "task")
-    copy_sources(("subjects", subject, "id"), ("subject", "id"), "subject")
-    copy_sources(("subjects", subject, "identity"), ("identity",), "subject")
-    copy_sources(("subjects", subject, "state", "tasks", task), ("state",), "subject")
-
-    settings: dict[str, Any] = {}
-    settings_prov: dict[KeyPath, Source] = {}
-    for level, block, doc_prefix in levels:
-        scoped = to_jsonable(scope_settings(block, task))
-        label = _labeller(level, doc_prefix, sources)
-        deep_merge(settings, scoped, settings_prov, label, inherit="keep")
-    settings.setdefault("tasks", {}).setdefault(task, {})
-    for leaf, src in settings_prov.items():
-        provenance[("settings", *leaf)] = src
 
     services = to_jsonable(machine_cfg.services)
     secrets = sorted(
@@ -313,13 +457,25 @@ def resolve(
     packages = {MSW_IO_DIST: _installed_version(MSW_IO_DIST)}
     packages.update(package_versions or {})
 
+    session: dict[str, Any] = {}
+    if subject_cfg is not None:
+        assert request.subject is not None and task is not None
+        session = {
+            "subject": EntityRef(name=request.subject, id=subject_cfg.id),
+            "task": TaskRef(name=task, version=version_used),
+            "state": to_jsonable(subject_cfg.state.tasks.get(task, {})),
+            "state_revision": subject_cfg.state.revision(),
+            "identity": subject_cfg.identity.model_dump(
+                mode="json", exclude_unset=True
+            ),
+        }
     run = ResolvedRun(
         kind=request.kind,
         run_id=request.run_id,
         container=request.container,
         parent_run_id=request.parent_run_id,
         group=request.group,
-        source=source or RunSource(),
+        source=source,
         resolved_by=resolved_by,
         machine=ResolvedMachine(
             name=machine_name,
@@ -328,24 +484,52 @@ def resolve(
             paths=machine_cfg.paths,
             services=services,
         ),
-        setup=EntityRef(name=setup, id=setup_cfg.id),
-        subject=EntityRef(name=subject, id=subject_cfg.id),
-        task=TaskRef(name=task, version=version_used),
-        mode=mode,
-        requires=tuple(task_cfg.requires),
+        setup=EntityRef(name=setup_name, id=setup_cfg.id),
+        mode=request.mode,
+        procedure=(
+            None
+            if procedure is None
+            else ProcedureRef(name=procedure, preset=request.preset)
+        ),
+        checks=request.checks,
+        requires=tuple(requires),
         uses=dict(setup_cfg.uses),
         devices=devices,
         boxes=boxes,
         settings=settings,
-        state=to_jsonable(subject_cfg.state.tasks.get(task, {})),
-        state_revision=sha256_hex(subject_cfg.state.model_dump(mode="json")),
-        identity=subject_cfg.identity.model_dump(mode="json", exclude_unset=True),
         secrets_required=tuple(secrets),
-        provenance={to_pointer(k): v for k, v in sorted(provenance.items())},
         packages=packages,
-        defaults_sha256=None if defaults is None else defaults_sha256(defaults),
+        defaults_sha256=defaults_hash,
+        **session,
+    ).with_hash()
+
+    rules = _Rules(
+        trace=trace,
+        settings_label=settings_label,
+        settings_history=settings_history,
+        inlined=inlined,
+        source_id=source.id,
+        m_path=m_path,
+        s_path=s_path,
+        task=task,
+        subject=request.subject,
+        procedure=procedure,
+        task_version_given=task_version is not None,
     )
-    return run.with_hash()
+    provenance = Provenance(
+        {
+            to_pointer(path): rules.leaf(path)
+            for path, _ in iter_leaves(
+                run.model_dump(mode="json", exclude={"provenance"})
+            )
+        }
+    )
+    run = run.model_copy(update={"provenance": FrozenDict(provenance.winners())})
+    return Resolution(run, provenance)
+
+
+def _no_line(label: str | None, path: KeyPath) -> int | None:
+    return None
 
 
 def find_secrets(payload: Any) -> dict[str, str]:
@@ -367,17 +551,222 @@ def find_secrets(payload: Any) -> dict[str, str]:
     return dict(sorted(found.items()))
 
 
+# --- provenance ------------------------------------------------------------------
+
+_Kind = Literal["package", "config", "request"]
+
+
+@dataclass(frozen=True)
+class _Label:
+    """The origin of a merged settings leaf, with the earlier files of its level it
+    replaced (newest first)."""
+
+    origin: ValueOrigin
+    beaten: tuple[ValueOrigin, ...] = ()
+
+
+class _Trace:
+    """Looks up where a document value was written: file label and replaced files."""
+
+    def __init__(
+        self,
+        sources: Mapping[KeyPath, str],
+        history: Mapping[KeyPath, list[Replaced[str]]],
+        line_of: Callable[[str | None, KeyPath], int | None],
+        package_origin: str,
+    ) -> None:
+        self.sources = sources
+        self.history = history
+        self.line_of = line_of
+        self.package_origin = package_origin
+
+    def file(self, doc_key: KeyPath) -> str | None:
+        """Return the file that wrote ``doc_key``, or the nearest one above it."""
+        for n in range(len(doc_key), 0, -1):
+            label = self.sources.get(doc_key[:n])
+            if label is not None:
+                return label
+        return None
+
+    def config(self, level: Level, doc_key: KeyPath) -> _Label:
+        """Return the label of a config value with the earlier files it replaced."""
+        beaten = tuple(
+            self.from_file(level, r.label, r.path, r.value)
+            for r in self.history.get(doc_key, [])
+        )
+        return _Label(self.from_file(level, self.file(doc_key), doc_key), beaten)
+
+    def from_file(
+        self, level: Level, file: str | None, doc_key: KeyPath, value: Any = None
+    ) -> ValueOrigin:
+        """Return the origin of a value written at ``doc_key`` in ``file``."""
+        return ValueOrigin(
+            kind="config",
+            level=level,
+            origin=file,
+            file=file,
+            key=to_pointer(doc_key),
+            line=self.line_of(file, doc_key),
+            value=value,
+        )
+
+
+@dataclass
+class _Block:
+    """One level's settings and how a leaf of it maps back to where it was written.
+
+    ``key_prefix`` is the key path of ``settings`` in what supplied it (the config
+    document, the package defaults or the request). ``nest_strip`` drops that many
+    leading keys of a leaf first: a procedure's flat settings are merged nested
+    under ``procedures.<name>``.
+    """
+
+    level: Level
+    kind: _Kind
+    settings: Mapping[str, Any] | None
+    key_prefix: KeyPath = ()
+    nest_strip: int = 0
+
+    def labeller(self, trace: _Trace) -> Callable[[KeyPath], _Label]:
+        def label(leaf: KeyPath) -> _Label:
+            key = (*self.key_prefix, *leaf[self.nest_strip :])
+            if self.kind == "config":
+                return trace.config(self.level, key)
+            label = trace.package_origin if self.kind == "package" else CLI_SET
+            origin = ValueOrigin(
+                kind=self.kind, level=self.level, origin=label, key=to_pointer(key)
+            )
+            return _Label(origin)
+
+        return label
+
+
+@dataclass
+class _Rules:
+    """Gives each payload leaf its provenance, by the part of the payload it is in."""
+
+    trace: _Trace
+    settings_label: Mapping[KeyPath, _Label]
+    settings_history: Mapping[KeyPath, list[Replaced[_Label]]]
+    inlined: Mapping[KeyPath, str]
+    source_id: str | None
+    m_path: KeyPath
+    s_path: KeyPath
+    task: str | None
+    subject: str | None
+    procedure: str | None
+    task_version_given: bool
+
+    def leaf(self, path: KeyPath) -> LeafProvenance:
+        head, rest = path[0], path[1:]
+        subject = ("subjects", str(self.subject))
+        if head == "settings":
+            return self._settings(rest)
+        if head in _REQUEST_FIELDS:
+            return _from_request(path)
+        if head in ("devices", "boxes"):
+            return self._entity(head, rest)
+        if head == "machine":
+            if rest == ("name",):
+                return self._config("setup", (*self.s_path, "machine"))
+            return self._config("machine", (*self.m_path, *rest))
+        if head in ("setup", "subject", "task") and rest == ("name",):
+            return _from_request((head,))
+        if head == "setup":
+            return self._config("setup", (*self.s_path, *rest))
+        if head == "uses":
+            return self._config("setup", (*self.s_path, "uses", *rest))
+        if self.subject is not None:
+            if head == "subject" and rest:
+                return self._config("subject", (*subject, *rest))
+            if head == "identity":
+                return self._config("subject", (*subject, "identity", *rest))
+            if head == "state":
+                key = (*subject, "state", "tasks", str(self.task), *rest)
+                return self._config("state", key)
+        if head == "task" and rest == ("version",):
+            if self.task_version_given:
+                return LeafProvenance(
+                    origin=ValueOrigin(
+                        kind="package",
+                        level="defaults",
+                        origin=self.trace.package_origin,
+                    )
+                )
+            return self._config("task", ("tasks", str(self.task), "version"))
+        if head == "procedure" and rest:
+            return _from_request(("procedure" if rest == ("name",) else "preset",))
+        if head == "requires" and self.procedure is not None:
+            key = ("procedures", self.procedure, "requires", *rest)
+            return self._config("procedure", key)
+        if head == "requires" and self.task is not None:
+            return self._config("task", ("tasks", self.task, "requires", *rest))
+        return _from_resolver()
+
+    def _settings(self, rest: KeyPath) -> LeafProvenance:
+        label = self.settings_label.get(rest)
+        if label is None:
+            return _from_resolver()
+        overrode = list(label.beaten)
+        for replaced in self.settings_history.get(rest, []):
+            older = replaced.label
+            overrode.append(older.origin.model_copy(update={"value": replaced.value}))
+            overrode += older.beaten
+        return LeafProvenance(origin=label.origin, overrode=tuple(overrode))
+
+    def _entity(self, head: str, rest: KeyPath) -> LeafProvenance:
+        for prefix, reference in self.inlined.items():
+            if head != "devices" or rest[: len(prefix)] != prefix:
+                continue
+            tail = rest[len(prefix) :]
+            if tail[:1] == ("content",):
+                file = f"{self.source_id}:{reference}" if self.source_id else reference
+                origin = ValueOrigin(
+                    kind="config",
+                    level="machine",
+                    origin=file,
+                    file=file,
+                    key=to_pointer(tail[1:]),
+                )
+                return LeafProvenance(origin=origin)
+            if tail == ("file",):
+                return self._config("machine", (*self.m_path, head, *prefix))
+            return _from_resolver()
+        return self._config("machine", (*self.m_path, head, *rest))
+
+    def _config(self, level: Level, doc_key: KeyPath) -> LeafProvenance:
+        label = self.trace.config(level, doc_key)
+        return LeafProvenance(origin=label.origin, overrode=label.beaten)
+
+
+def _from_request(path: KeyPath) -> LeafProvenance:
+    return LeafProvenance(
+        origin=ValueOrigin(
+            kind="request", level="run", origin="request", key=to_pointer(path)
+        )
+    )
+
+
+def _from_resolver() -> LeafProvenance:
+    return LeafProvenance(origin=ValueOrigin(kind="resolver"))
+
+
+# --- checks ----------------------------------------------------------------------
+
+
 def _check_roles(
     setup: str,
     uses: Mapping[str, str],
-    task: str,
+    what: str,
     requires: Iterable[str],
     machine: Any,
+    *,
+    calibrated: bool,
 ) -> None:
     missing = [role for role in requires if role not in uses]
     if missing:
         raise RequirementError(
-            f"task {task!r} requires roles {missing} that setup {setup!r} does not "
+            f"{what!r} requires roles {missing} that setup {setup!r} does not "
             f"fill (it fills {sorted(uses)})"
         )
     for role, name in uses.items():
@@ -388,7 +777,7 @@ def _check_roles(
                     "no box of that name"
                 )
             ports = machine.boxes[name].uncalibrated_rewarded_ports()
-            if ports:
+            if calibrated and ports:
                 raise RequirementError(
                     f"box {name!r} (setup {setup!r}) has liquid-reward ports "
                     f"{ports} without a calibrated valve"
@@ -408,19 +797,24 @@ def _check_roles(
             )
 
 
-def _check_task_blocks(
-    levels: Iterable[tuple[Level, Mapping[str, Any] | None, KeyPath | None]],
-    task: str,
-    known: set[str],
+def _check_scoped_blocks(
+    levels: Iterable[_Block], known: Mapping[str, set[str]]
 ) -> None:
-    for level, block, doc_prefix in levels:
-        unknown = sorted(set((block or {}).get("tasks") or {}) - known)
-        if unknown:
-            where = ".".join(doc_prefix) if doc_prefix else f"the {level} level"
-            raise UnknownNameError(
-                f"{where}: settings.tasks names unknown tasks {unknown} "
-                f"(known: {sorted(known)})"
-            )
+    for block in levels:
+        if block.nest_strip:
+            continue
+        for key in SCOPED_KEYS:
+            unknown = sorted(set((block.settings or {}).get(key) or {}) - known[key])
+            if unknown:
+                where = (
+                    ".".join(block.key_prefix)
+                    if block.kind == "config"
+                    else f"the {block.level} level"
+                )
+                raise UnknownNameError(
+                    f"{where}: settings.{key} names unknown {key} {unknown} "
+                    f"(known: {sorted(known[key])})"
+                )
 
 
 def _task_version(task: str, task_cfg: Task, given: int | None) -> int | None:
@@ -456,37 +850,27 @@ def _pick(collection: Mapping[str, Any], name: str, what: str) -> Any:
     return collection[name]
 
 
-def _labeller(
-    level: Level, doc_prefix: KeyPath | None, sources: Mapping[KeyPath, str]
-) -> Callable[[KeyPath], Source]:
-    def label(leaf: KeyPath) -> Source:
-        file = None if doc_prefix is None else sources.get(doc_prefix + leaf)
-        return Source(level=level, file=file)
-
-    return label
-
-
 def _inline_device(
     name: str,
     spec: dict[str, Any],
     load_reference: ReferenceLoader | None,
     file_references: Mapping[str, tuple[str, ...]],
-    provenance: dict[KeyPath, Source],
+    inlined: dict[KeyPath, str],
 ) -> dict[str, Any]:
-    for field in file_references.get(spec["type"], ()):
-        reference = spec.get(field)
+    for field_name in file_references.get(spec["type"], ()):
+        reference = spec.get(field_name)
         if reference is None:
             continue
         if not isinstance(reference, str):
             raise UnresolvedReferenceError(
-                f"device {name!r}: {field!r} must be a file reference, found "
+                f"device {name!r}: {field_name!r} must be a file reference, found "
                 f"{type(reference).__name__}"
             )
         check_reference(reference)
         if load_reference is None:
             raise UnresolvedReferenceError(
-                f"device {name!r} references {reference!r} in {field!r}, and no "
-                "reference loader is available to inline it"
+                f"device {name!r} references {reference!r} in {field_name!r}, and "
+                "no reference loader is available to inline it"
             )
         try:
             content = to_jsonable(load_reference(reference))
@@ -494,18 +878,12 @@ def _inline_device(
             if isinstance(exc, ConfigError):
                 raise
             raise UnresolvedReferenceError(f"{reference}: {exc}") from exc
-        spec[field] = {
+        spec[field_name] = {
             "file": reference,
             "content_sha256": sha256_hex(content),
             "content": content,
         }
-        prefix = ("devices", name, field)
-        written_in = provenance.pop(prefix, Source(level="machine"))
-        provenance[(*prefix, "file")] = written_in
-        from_file = Source(level="machine", file=reference)
-        provenance[(*prefix, "content_sha256")] = from_file
-        for leaf, _ in iter_leaves(content, (*prefix, "content")):
-            provenance[leaf] = from_file
+        inlined[(name, field_name)] = reference
     return spec
 
 

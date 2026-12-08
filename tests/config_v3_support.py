@@ -7,6 +7,8 @@ from typing import Any
 
 from murineshiftwork.config import (
     LoadedConfig,
+    Provenance,
+    Resolution,
     ResolvedRun,
     RunRequest,
     load_yaml,
@@ -56,23 +58,37 @@ def request(setup: str, subject: str, task: str, **kw: Any) -> RunRequest:
     )
 
 
-def run_of(
+def resolution_of(
     config: LoadedConfig, setup: str, subject: str, task: str, **kw: Any
-) -> ResolvedRun:
+) -> Resolution:
     """Resolve with the stand-in package defaults, version and pinned packages."""
-    req_kw = {k: kw.pop(k) for k in ("mode", "overrides", "run_id") if k in kw}
+    req_kw = {k: kw.pop(k) for k in ("mode", "overrides", "run_id", "sets") if k in kw}
     kw.setdefault("package_defaults", PACKAGE_DEFAULTS[task])
     kw.setdefault("task_version", TASK_VERSIONS[task])
     kw.setdefault("package_versions", PACKAGES)
-    return resolve(config, request(setup, subject, task, **req_kw), **kw)
+    resolution = resolve(config, request(setup, subject, task, **req_kw), **kw)
+    resolution.provenance.check_covers(resolution.run)
+    return resolution
 
 
-def settings_levels(run: ResolvedRun) -> dict[str, tuple[Any, str]]:
-    """Settings leaves as ``{pointer: (value, level)}``, without the settings prefix."""
+def run_of(
+    config: LoadedConfig, setup: str, subject: str, task: str, **kw: Any
+) -> ResolvedRun:
+    """The resolved run of :func:`resolution_of`."""
+    return resolution_of(config, setup, subject, task, **kw).run
+
+
+def settings_levels(
+    run: ResolvedRun, provenance: Provenance
+) -> dict[str, tuple[Any, str]]:
+    """Settings leaves as ``{pointer: (value, level)}``, without the settings prefix.
+
+    Leaves the resolver made (an empty block for the running task) are left out.
+    """
     out = {}
-    for pointer, src in run.provenance.items():
+    for pointer, src in provenance.items():
         path = from_pointer(pointer)
-        if path[0] != "settings":
+        if path[0] != "settings" or src.origin.kind == "resolver":
             continue
         value: Any = run.settings
         for key in path[1:]:

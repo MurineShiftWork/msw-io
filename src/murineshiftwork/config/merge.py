@@ -22,17 +22,53 @@ contains it, and it cannot be a list item.
 Provenance is a flat dict from key path (a tuple of string keys) to an opaque label.
 When a value replaces a subtree, every recorded path below it is dropped first, so the
 provenance always describes exactly the leaves of the merged result.
+
+What a merge replaced is kept on request (``history``): for every leaf of the result,
+the leaves it replaced, newest first, each with its own key path, label and value. A
+leaf replaces another when one path is equal to, above or below the other: a scalar
+replacing a mapping replaces every leaf below it, and a mapping replacing a scalar
+replaces it for every leaf it brings. Removing a value with the inherit marker is not
+a replacement and leaves no history.
 """
 
 from __future__ import annotations
 
 import math
 from collections.abc import Callable, Iterator, Mapping
+from dataclasses import dataclass
 from datetime import date, datetime, time
-from typing import Any, Final, Literal, TypeVar
+from typing import Any, Final, Generic, Literal, TypeVar
 
 KeyPath = tuple[str, ...]
 L = TypeVar("L")
+
+
+@dataclass(frozen=True)
+class Replaced(Generic[L]):
+    """A leaf that a merge replaced: where it was, its label and its value."""
+
+    path: KeyPath
+    label: L
+    value: Any
+
+
+History = dict[KeyPath, list[Replaced[L]]]
+"""Leaf path to the leaves it replaced, newest first."""
+
+MergeAction = Literal["set", "inherit", "cleared"]
+"""What a merge did at a key: wrote a leaf, met an inherit marker that removed
+nothing (or kept the level below), or met one that removed an earlier value."""
+
+
+@dataclass(frozen=True)
+class MergeEvent(Generic[L]):
+    """One thing a merge did, in merge order: the key path, the label of the source
+    that did it, the action, and the value written (``None`` for a marker)."""
+
+    path: KeyPath
+    label: L
+    action: MergeAction
+    value: Any = None
 
 
 INHERIT: Final = "<inherit>"
@@ -97,6 +133,8 @@ def deep_merge(
     path: KeyPath = (),
     *,
     inherit: Literal["drop", "keep"],
+    history: History[L] | None = None,
+    events: list[MergeEvent[L]] | None = None,
 ) -> None:
     """Merge ``src`` into ``dst`` in place and record ``label`` for each leaf written.
 
@@ -110,27 +148,106 @@ def deep_merge(
         inherit: what the inherit marker in ``src`` does to a value already in
             ``dst``: ``"drop"`` removes it (merging files of one level), ``"keep"``
             keeps it (merging levels).
+        history: when given, leaf path to the leaves it replaced; mutated. Kept in
+            step with ``provenance``: a dropped leaf takes its history along.
+        events: when given, every set, inherit and clear is appended in order,
+            so the full chain at a key can be rebuilt later; mutated.
     """
     for k, v in src.items():
         key = str(k)
         p = (*path, key)
         if is_inherit(v):
-            if inherit == "drop" and key in dst:
+            cleared = inherit == "drop" and key in dst
+            if cleared:
                 del dst[key]
                 _drop_below(provenance, p)
+                if history is not None:
+                    _drop_below(history, p)
+            if events is not None:
+                events.append(
+                    MergeEvent(p, _label(label, p), "cleared" if cleared else "inherit")
+                )
             continue
         if isinstance(v, Mapping) and isinstance(dst.get(key), dict):
             if not v:
                 continue
-            if not dst[key]:
-                provenance.pop(p, None)
-            deep_merge(dst[key], v, provenance, label, p, inherit=inherit)
+            # an empty mapping is a leaf of its own, replaced by what merges into it
+            replaced = [] if dst[key] else _take(dst[key], p, provenance, history)
+            deep_merge(
+                dst[key],
+                v,
+                provenance,
+                label,
+                p,
+                inherit=inherit,
+                history=history,
+                events=events,
+            )
+            _attach(replaced, dst[key], p, history)
             continue
-        if key in dst:
-            _drop_below(provenance, p)
+        replaced = _take(dst[key], p, provenance, history) if key in dst else []
+        if events is not None:
+            for marker in _markers(v, p):
+                events.append(MergeEvent(marker, _label(label, marker), "inherit"))
         dst[key] = _copy(v)
-        for leaf, _ in iter_leaves(dst[key], p):
-            provenance[leaf] = label(leaf) if callable(label) else label
+        for leaf, value in iter_leaves(dst[key], p):
+            provenance[leaf] = _label(label, leaf)
+            if events is not None:
+                events.append(MergeEvent(leaf, provenance[leaf], "set", value))
+        _attach(replaced, dst[key], p, history)
+
+
+def _markers(value: Any, path: KeyPath) -> Iterator[KeyPath]:
+    """Yield the paths of inherit markers inside a mapping copied whole."""
+    if isinstance(value, Mapping):
+        for k, v in value.items():
+            if is_inherit(v):
+                yield (*path, str(k))
+            else:
+                yield from _markers(v, (*path, str(k)))
+
+
+def _label(label: L | Callable[[KeyPath], L], path: KeyPath) -> L:
+    return label(path) if callable(label) else label
+
+
+def _take(
+    old: Any,
+    path: KeyPath,
+    provenance: dict[KeyPath, L],
+    history: History[L] | None,
+) -> list[Replaced[L]]:
+    """Drop the leaves of ``old`` at ``path`` and return them, with their history."""
+    taken: list[Replaced[L]] = []
+    for leaf, value in iter_leaves(old, path):
+        if leaf in provenance:
+            taken.append(Replaced(leaf, provenance[leaf], value))
+            if history is not None:
+                taken += history.pop(leaf, [])
+    _drop_below(provenance, path)
+    if history is not None:
+        _drop_below(history, path)
+    return taken
+
+
+def _attach(
+    replaced: list[Replaced[L]],
+    new: Any,
+    path: KeyPath,
+    history: History[L] | None,
+) -> None:
+    """Record ``replaced`` against every new leaf it shares a branch with."""
+    if history is None or not replaced:
+        return
+    for leaf, _ in iter_leaves(new, path):
+        related = [r for r in replaced if _related(leaf, r.path)]
+        if related:
+            history[leaf] = related + history.get(leaf, [])
+
+
+def _related(a: KeyPath, b: KeyPath) -> bool:
+    n = min(len(a), len(b))
+    return a[:n] == b[:n]
 
 
 def _copy(value: Any) -> Any:
