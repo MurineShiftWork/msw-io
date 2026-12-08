@@ -79,7 +79,7 @@ def test_extra_file_wins_and_is_labelled(tmp_path):
     )
     loaded = load_config(TREE, [outside])
     assert loaded.document.machines["machine-b"].os == "linux-test"
-    assert loaded.sources[("machines", "machine-b", "os")] == "extra[0]:override.yaml"
+    assert loaded.sources[("machines", "machine-b", "os")] == "cli:-f[0]:override.yaml"
 
 
 def test_merge_replaces_subtree_and_its_provenance():

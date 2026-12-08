@@ -1,6 +1,6 @@
 {
   "model": "msw.resolved_run",
-  "schema_version": "1.0",
+  "schema_version": "1.1",
   "features": [],
   "config_schema_version": 3,
   "kind": "session",
@@ -282,6 +282,673 @@
   "secrets_required": [
     "labwatch_token"
   ],
+  "provenance": {
+    "/boxes/box-a/id": {
+      "level": "machine",
+      "origin": "machines/machine-a.yaml",
+      "key": "/machines/machine-a/boxes/box-a/id",
+      "line": 18,
+      "file": "machines/machine-a.yaml"
+    },
+    "/boxes/box-a/ports/1/reward/modality": {
+      "level": "machine",
+      "origin": "machines/machine-a.yaml",
+      "key": "/machines/machine-a/boxes/box-a/ports/1/reward/modality",
+      "line": 20,
+      "file": "machines/machine-a.yaml"
+    },
+    "/boxes/box-a/ports/1/reward/substance": {
+      "level": "machine",
+      "origin": "machines/machine-a.yaml",
+      "key": "/machines/machine-a/boxes/box-a/ports/1/reward/substance",
+      "line": 20,
+      "file": "machines/machine-a.yaml"
+    },
+    "/boxes/box-a/ports/2/reward/modality": {
+      "level": "machine",
+      "origin": "machines/machine-a.yaml",
+      "key": "/machines/machine-a/boxes/box-a/ports/2/reward/modality",
+      "line": 21,
+      "file": "machines/machine-a.yaml"
+    },
+    "/boxes/box-a/ports/2/reward/substance": {
+      "level": "machine",
+      "origin": "machines/machine-a.yaml",
+      "key": "/machines/machine-a/boxes/box-a/ports/2/reward/substance",
+      "line": 21,
+      "file": "machines/machine-a.yaml"
+    },
+    "/boxes/box-a/ports/3/reward/modality": {
+      "level": "machine",
+      "origin": "machines/machine-a.yaml",
+      "key": "/machines/machine-a/boxes/box-a/ports/3/reward/modality",
+      "line": 22,
+      "file": "machines/machine-a.yaml"
+    },
+    "/boxes/box-a/ports/3/reward/substance": {
+      "level": "machine",
+      "origin": "machines/machine-a.yaml",
+      "key": "/machines/machine-a/boxes/box-a/ports/3/reward/substance",
+      "line": 22,
+      "file": "machines/machine-a.yaml"
+    },
+    "/boxes/box-a/ports/6/reward/modality": {
+      "level": "machine",
+      "origin": "machines/machine-a.yaml",
+      "key": "/machines/machine-a/boxes/box-a/ports/6/reward/modality",
+      "line": 23,
+      "file": "machines/machine-a.yaml"
+    },
+    "/boxes/box-a/ports/6/reward/substance": {
+      "level": "machine",
+      "origin": "machines/machine-a.yaml",
+      "key": "/machines/machine-a/boxes/box-a/ports/6/reward/substance",
+      "line": 23,
+      "file": "machines/machine-a.yaml"
+    },
+    "/boxes/box-a/ports/7/reward/modality": {
+      "level": "machine",
+      "origin": "machines/machine-a.yaml",
+      "key": "/machines/machine-a/boxes/box-a/ports/7/reward/modality",
+      "line": 24,
+      "file": "machines/machine-a.yaml"
+    },
+    "/boxes/box-a/ports/7/reward/substance": {
+      "level": "machine",
+      "origin": "machines/machine-a.yaml",
+      "key": "/machines/machine-a/boxes/box-a/ports/7/reward/substance",
+      "line": 24,
+      "file": "machines/machine-a.yaml"
+    },
+    "/boxes/box-a/valves/1/calibration/measured_at": {
+      "level": "machine",
+      "origin": "machines/machine-a.yaml",
+      "key": "/machines/machine-a/boxes/box-a/valves/1/calibration/measured_at",
+      "line": 27,
+      "file": "machines/machine-a.yaml"
+    },
+    "/boxes/box-a/valves/1/calibration/points": {
+      "level": "machine",
+      "origin": "machines/machine-a.yaml",
+      "key": "/machines/machine-a/boxes/box-a/valves/1/calibration/points",
+      "line": 27,
+      "file": "machines/machine-a.yaml"
+    },
+    "/boxes/box-a/valves/1/calibration/provenance/source": {
+      "level": "machine",
+      "origin": "machines/machine-a.yaml",
+      "key": "/machines/machine-a/boxes/box-a/valves/1/calibration/provenance/source",
+      "line": 27,
+      "file": "machines/machine-a.yaml"
+    },
+    "/boxes/box-a/valves/1/calibration/substance": {
+      "level": "machine",
+      "origin": "machines/machine-a.yaml",
+      "key": "/machines/machine-a/boxes/box-a/valves/1/calibration/substance",
+      "line": 27,
+      "file": "machines/machine-a.yaml"
+    },
+    "/boxes/box-a/valves/2/calibration/measured_at": {
+      "level": "machine",
+      "origin": "machines/machine-a.yaml",
+      "key": "/machines/machine-a/boxes/box-a/valves/2/calibration/measured_at",
+      "line": 26,
+      "file": "machines/machine-a.yaml"
+    },
+    "/boxes/box-a/valves/2/calibration/points": {
+      "level": "machine",
+      "origin": "machines/machine-a.yaml",
+      "key": "/machines/machine-a/boxes/box-a/valves/2/calibration/points",
+      "line": 26,
+      "file": "machines/machine-a.yaml"
+    },
+    "/boxes/box-a/valves/2/calibration/provenance/source": {
+      "level": "machine",
+      "origin": "machines/machine-a.yaml",
+      "key": "/machines/machine-a/boxes/box-a/valves/2/calibration/provenance/source",
+      "line": 26,
+      "file": "machines/machine-a.yaml"
+    },
+    "/boxes/box-a/valves/2/calibration/substance": {
+      "level": "machine",
+      "origin": "machines/machine-a.yaml",
+      "key": "/machines/machine-a/boxes/box-a/valves/2/calibration/substance",
+      "line": 26,
+      "file": "machines/machine-a.yaml"
+    },
+    "/boxes/box-a/valves/3/calibration/measured_at": {
+      "level": "machine",
+      "origin": "machines/machine-a.yaml",
+      "key": "/machines/machine-a/boxes/box-a/valves/3/calibration/measured_at",
+      "line": 29,
+      "file": "machines/machine-a.yaml"
+    },
+    "/boxes/box-a/valves/3/calibration/points": {
+      "level": "machine",
+      "origin": "machines/machine-a.yaml",
+      "key": "/machines/machine-a/boxes/box-a/valves/3/calibration/points",
+      "line": 29,
+      "file": "machines/machine-a.yaml"
+    },
+    "/boxes/box-a/valves/3/calibration/provenance/source": {
+      "level": "machine",
+      "origin": "machines/machine-a.yaml",
+      "key": "/machines/machine-a/boxes/box-a/valves/3/calibration/provenance/source",
+      "line": 29,
+      "file": "machines/machine-a.yaml"
+    },
+    "/boxes/box-a/valves/3/calibration/substance": {
+      "level": "machine",
+      "origin": "machines/machine-a.yaml",
+      "key": "/machines/machine-a/boxes/box-a/valves/3/calibration/substance",
+      "line": 29,
+      "file": "machines/machine-a.yaml"
+    },
+    "/boxes/box-a/valves/6/calibration/measured_at": {
+      "level": "machine",
+      "origin": "machines/machine-a.yaml",
+      "key": "/machines/machine-a/boxes/box-a/valves/6/calibration/measured_at",
+      "line": 28,
+      "file": "machines/machine-a.yaml"
+    },
+    "/boxes/box-a/valves/6/calibration/points": {
+      "level": "machine",
+      "origin": "machines/machine-a.yaml",
+      "key": "/machines/machine-a/boxes/box-a/valves/6/calibration/points",
+      "line": 28,
+      "file": "machines/machine-a.yaml"
+    },
+    "/boxes/box-a/valves/6/calibration/provenance/source": {
+      "level": "machine",
+      "origin": "machines/machine-a.yaml",
+      "key": "/machines/machine-a/boxes/box-a/valves/6/calibration/provenance/source",
+      "line": 28,
+      "file": "machines/machine-a.yaml"
+    },
+    "/boxes/box-a/valves/6/calibration/substance": {
+      "level": "machine",
+      "origin": "machines/machine-a.yaml",
+      "key": "/machines/machine-a/boxes/box-a/valves/6/calibration/substance",
+      "line": 28,
+      "file": "machines/machine-a.yaml"
+    },
+    "/boxes/box-a/valves/7/calibration/measured_at": {
+      "level": "machine",
+      "origin": "machines/machine-a.yaml",
+      "key": "/machines/machine-a/boxes/box-a/valves/7/calibration/measured_at",
+      "line": 30,
+      "file": "machines/machine-a.yaml"
+    },
+    "/boxes/box-a/valves/7/calibration/points": {
+      "level": "machine",
+      "origin": "machines/machine-a.yaml",
+      "key": "/machines/machine-a/boxes/box-a/valves/7/calibration/points",
+      "line": 30,
+      "file": "machines/machine-a.yaml"
+    },
+    "/boxes/box-a/valves/7/calibration/provenance/source": {
+      "level": "machine",
+      "origin": "machines/machine-a.yaml",
+      "key": "/machines/machine-a/boxes/box-a/valves/7/calibration/provenance/source",
+      "line": 30,
+      "file": "machines/machine-a.yaml"
+    },
+    "/boxes/box-a/valves/7/calibration/substance": {
+      "level": "machine",
+      "origin": "machines/machine-a.yaml",
+      "key": "/machines/machine-a/boxes/box-a/valves/7/calibration/substance",
+      "line": 30,
+      "file": "machines/machine-a.yaml"
+    },
+    "/checks": {
+      "level": "run",
+      "origin": "request",
+      "key": "/checks",
+      "line": null,
+      "file": null
+    },
+    "/config_schema_version": {
+      "level": null,
+      "origin": null,
+      "key": null,
+      "line": null,
+      "file": null
+    },
+    "/container": {
+      "level": "run",
+      "origin": "request",
+      "key": "/container",
+      "line": null,
+      "file": null
+    },
+    "/defaults_sha256": {
+      "level": null,
+      "origin": null,
+      "key": null,
+      "line": null,
+      "file": null
+    },
+    "/devices/bpod-a/id": {
+      "level": "machine",
+      "origin": "machines/machine-a.yaml",
+      "key": "/machines/machine-a/devices/bpod-a/id",
+      "line": 12,
+      "file": "machines/machine-a.yaml"
+    },
+    "/devices/bpod-a/port": {
+      "level": "machine",
+      "origin": "machines/machine-a.yaml",
+      "key": "/machines/machine-a/devices/bpod-a/port",
+      "line": 12,
+      "file": "machines/machine-a.yaml"
+    },
+    "/devices/bpod-a/type": {
+      "level": "machine",
+      "origin": "machines/machine-a.yaml",
+      "key": "/machines/machine-a/devices/bpod-a/type",
+      "line": 12,
+      "file": "machines/machine-a.yaml"
+    },
+    "/devices/speaker-a/device": {
+      "level": "machine",
+      "origin": "machines/machine-a.yaml",
+      "key": "/machines/machine-a/devices/speaker-a/device",
+      "line": 14,
+      "file": "machines/machine-a.yaml"
+    },
+    "/devices/speaker-a/id": {
+      "level": "machine",
+      "origin": "machines/machine-a.yaml",
+      "key": "/machines/machine-a/devices/speaker-a/id",
+      "line": 14,
+      "file": "machines/machine-a.yaml"
+    },
+    "/devices/speaker-a/type": {
+      "level": "machine",
+      "origin": "machines/machine-a.yaml",
+      "key": "/machines/machine-a/devices/speaker-a/type",
+      "line": 14,
+      "file": "machines/machine-a.yaml"
+    },
+    "/features": {
+      "level": null,
+      "origin": null,
+      "key": null,
+      "line": null,
+      "file": null
+    },
+    "/group": {
+      "level": "run",
+      "origin": "request",
+      "key": "/group",
+      "line": null,
+      "file": null
+    },
+    "/identity/aliases": {
+      "level": "subject",
+      "origin": "subjects/prj001_m0001.yaml",
+      "key": "/subjects/prj001_m0001/identity/aliases",
+      "line": 6,
+      "file": "subjects/prj001_m0001.yaml"
+    },
+    "/identity/experiment": {
+      "level": "subject",
+      "origin": "subjects/prj001_m0001.yaml",
+      "key": "/subjects/prj001_m0001/identity/experiment",
+      "line": 6,
+      "file": "subjects/prj001_m0001.yaml"
+    },
+    "/identity/project": {
+      "level": "subject",
+      "origin": "subjects/prj001_m0001.yaml",
+      "key": "/subjects/prj001_m0001/identity/project",
+      "line": 6,
+      "file": "subjects/prj001_m0001.yaml"
+    },
+    "/identity/registered": {
+      "level": "subject",
+      "origin": "subjects/prj001_m0001.yaml",
+      "key": "/subjects/prj001_m0001/identity/registered",
+      "line": 6,
+      "file": "subjects/prj001_m0001.yaml"
+    },
+    "/kind": {
+      "level": "run",
+      "origin": "request",
+      "key": "/kind",
+      "line": null,
+      "file": null
+    },
+    "/machine/id": {
+      "level": "machine",
+      "origin": "machines/machine-a.yaml",
+      "key": "/machines/machine-a/id",
+      "line": 6,
+      "file": "machines/machine-a.yaml"
+    },
+    "/machine/name": {
+      "level": "setup",
+      "origin": "setups/setup-a.yaml",
+      "key": "/setups/setup-a/machine",
+      "line": 6,
+      "file": "setups/setup-a.yaml"
+    },
+    "/machine/os": {
+      "level": "machine",
+      "origin": "machines/machine-a.yaml",
+      "key": "/machines/machine-a/os",
+      "line": 7,
+      "file": "machines/machine-a.yaml"
+    },
+    "/machine/paths/config_dir": {
+      "level": "machine",
+      "origin": "machines/machine-a.yaml",
+      "key": "/machines/machine-a/paths/config_dir",
+      "line": 8,
+      "file": "machines/machine-a.yaml"
+    },
+    "/machine/paths/data_dir": {
+      "level": "machine",
+      "origin": "machines/machine-a.yaml",
+      "key": "/machines/machine-a/paths/data_dir",
+      "line": 8,
+      "file": "machines/machine-a.yaml"
+    },
+    "/machine/services/labwatch/token/secret": {
+      "level": "machine",
+      "origin": "machines/machine-a.yaml",
+      "key": "/machines/machine-a/services/labwatch/token/secret",
+      "line": 10,
+      "file": "machines/machine-a.yaml"
+    },
+    "/machine/services/labwatch/url": {
+      "level": "machine",
+      "origin": "machines/machine-a.yaml",
+      "key": "/machines/machine-a/services/labwatch/url",
+      "line": 10,
+      "file": "machines/machine-a.yaml"
+    },
+    "/mode": {
+      "level": "run",
+      "origin": "request",
+      "key": "/mode",
+      "line": null,
+      "file": null
+    },
+    "/model": {
+      "level": null,
+      "origin": null,
+      "key": null,
+      "line": null,
+      "file": null
+    },
+    "/packages/msw-io": {
+      "level": null,
+      "origin": null,
+      "key": null,
+      "line": null,
+      "file": null
+    },
+    "/packages/task-package": {
+      "level": null,
+      "origin": null,
+      "key": null,
+      "line": null,
+      "file": null
+    },
+    "/parent_run_id": {
+      "level": "run",
+      "origin": "request",
+      "key": "/parent_run_id",
+      "line": null,
+      "file": null
+    },
+    "/payload_sha256": {
+      "level": null,
+      "origin": null,
+      "key": null,
+      "line": null,
+      "file": null
+    },
+    "/procedure": {
+      "level": null,
+      "origin": null,
+      "key": null,
+      "line": null,
+      "file": null
+    },
+    "/requires": {
+      "level": "task",
+      "origin": "tasks/task_a.yaml",
+      "key": "/tasks/task_a/requires",
+      "line": 5,
+      "file": "tasks/task_a.yaml"
+    },
+    "/resolved_by": {
+      "level": null,
+      "origin": null,
+      "key": null,
+      "line": null,
+      "file": null
+    },
+    "/run_id": {
+      "level": "run",
+      "origin": "request",
+      "key": "/run_id",
+      "line": null,
+      "file": null
+    },
+    "/schema_version": {
+      "level": null,
+      "origin": null,
+      "key": null,
+      "line": null,
+      "file": null
+    },
+    "/secrets_required": {
+      "level": null,
+      "origin": null,
+      "key": null,
+      "line": null,
+      "file": null
+    },
+    "/settings/barcode/bit_duration_ms": {
+      "level": "defaults",
+      "origin": "pkg:task_a",
+      "key": "/barcode/bit_duration_ms",
+      "line": null,
+      "file": null
+    },
+    "/settings/barcode/bits": {
+      "level": "defaults",
+      "origin": "pkg:task_a",
+      "key": "/barcode/bits",
+      "line": null,
+      "file": null
+    },
+    "/settings/calibration_policy/stale_days": {
+      "level": "setup",
+      "origin": "setups/setup-a.yaml",
+      "key": "/setups/setup-a/settings/calibration_policy/stale_days",
+      "line": 9,
+      "file": "setups/setup-a.yaml"
+    },
+    "/settings/sound/reward/amplitude": {
+      "level": "subject",
+      "origin": "subjects/prj001_m0001.yaml",
+      "key": "/subjects/prj001_m0001/settings/sound/reward/amplitude",
+      "line": 8,
+      "file": "subjects/prj001_m0001.yaml"
+    },
+    "/settings/sound/reward/duration_s": {
+      "level": "subject",
+      "origin": "subjects/prj001_m0001.yaml",
+      "key": "/subjects/prj001_m0001/settings/sound/reward/duration_s",
+      "line": 8,
+      "file": "subjects/prj001_m0001.yaml"
+    },
+    "/settings/sound/reward/frequency": {
+      "level": "subject",
+      "origin": "subjects/prj001_m0001.yaml",
+      "key": "/subjects/prj001_m0001/settings/sound/reward/frequency",
+      "line": 8,
+      "file": "subjects/prj001_m0001.yaml"
+    },
+    "/settings/tasks/task_a/curriculum/defaults/reward/final_plateau": {
+      "level": "subject",
+      "origin": "subjects/prj001_m0001.yaml",
+      "key": "/subjects/prj001_m0001/settings/tasks/task_a/curriculum/defaults/reward/final_plateau",
+      "line": 11,
+      "file": "subjects/prj001_m0001.yaml"
+    },
+    "/settings/tasks/task_a/curriculum/enabled": {
+      "level": "task",
+      "origin": "tasks/task_a.yaml",
+      "key": "/tasks/task_a/settings/tasks/task_a/curriculum/enabled",
+      "line": 10,
+      "file": "tasks/task_a.yaml"
+    },
+    "/settings/tasks/task_a/reward/amount_ul": {
+      "level": "defaults",
+      "origin": "pkg:task_a",
+      "key": "/tasks/task_a/reward/amount_ul",
+      "line": null,
+      "file": null
+    },
+    "/settings/tasks/task_a/reward_perturbation/distribution/4": {
+      "level": "subject",
+      "origin": "subjects/prj001_m0001.yaml",
+      "key": "/subjects/prj001_m0001/settings/tasks/task_a/reward_perturbation/distribution/4",
+      "line": 15,
+      "file": "subjects/prj001_m0001.yaml"
+    },
+    "/settings/tasks/task_a/reward_perturbation/enabled": {
+      "level": "subject",
+      "origin": "subjects/prj001_m0001.yaml",
+      "key": "/subjects/prj001_m0001/settings/tasks/task_a/reward_perturbation/enabled",
+      "line": 13,
+      "file": "subjects/prj001_m0001.yaml"
+    },
+    "/settings/tasks/task_a/reward_perturbation/target": {
+      "level": "subject",
+      "origin": "subjects/prj001_m0001.yaml",
+      "key": "/subjects/prj001_m0001/settings/tasks/task_a/reward_perturbation/target",
+      "line": 14,
+      "file": "subjects/prj001_m0001.yaml"
+    },
+    "/setup/id": {
+      "level": "setup",
+      "origin": "setups/setup-a.yaml",
+      "key": "/setups/setup-a/id",
+      "line": 5,
+      "file": "setups/setup-a.yaml"
+    },
+    "/setup/name": {
+      "level": "run",
+      "origin": "request",
+      "key": "/setup",
+      "line": null,
+      "file": null
+    },
+    "/source/dirty": {
+      "level": null,
+      "origin": null,
+      "key": null,
+      "line": null,
+      "file": null
+    },
+    "/source/id": {
+      "level": null,
+      "origin": null,
+      "key": null,
+      "line": null,
+      "file": null
+    },
+    "/source/kind": {
+      "level": null,
+      "origin": null,
+      "key": null,
+      "line": null,
+      "file": null
+    },
+    "/source/revision": {
+      "level": null,
+      "origin": null,
+      "key": null,
+      "line": null,
+      "file": null
+    },
+    "/state/curriculum/level": {
+      "level": "state",
+      "origin": "subjects/prj001_m0001.yaml",
+      "key": "/subjects/prj001_m0001/state/tasks/task_a/curriculum/level",
+      "line": 18,
+      "file": "subjects/prj001_m0001.yaml"
+    },
+    "/state/curriculum/updated": {
+      "level": "state",
+      "origin": "subjects/prj001_m0001.yaml",
+      "key": "/subjects/prj001_m0001/state/tasks/task_a/curriculum/updated",
+      "line": 18,
+      "file": "subjects/prj001_m0001.yaml"
+    },
+    "/state_revision": {
+      "level": null,
+      "origin": null,
+      "key": null,
+      "line": null,
+      "file": null
+    },
+    "/subject/id": {
+      "level": "subject",
+      "origin": "subjects/prj001_m0001.yaml",
+      "key": "/subjects/prj001_m0001/id",
+      "line": 5,
+      "file": "subjects/prj001_m0001.yaml"
+    },
+    "/subject/name": {
+      "level": "run",
+      "origin": "request",
+      "key": "/subject",
+      "line": null,
+      "file": null
+    },
+    "/task/name": {
+      "level": "run",
+      "origin": "request",
+      "key": "/task",
+      "line": null,
+      "file": null
+    },
+    "/task/version": {
+      "level": "defaults",
+      "origin": "pkg:task_a",
+      "key": null,
+      "line": null,
+      "file": null
+    },
+    "/uses/box": {
+      "level": "setup",
+      "origin": "setups/setup-a.yaml",
+      "key": "/setups/setup-a/uses/box",
+      "line": 7,
+      "file": "setups/setup-a.yaml"
+    },
+    "/uses/bpod": {
+      "level": "setup",
+      "origin": "setups/setup-a.yaml",
+      "key": "/setups/setup-a/uses/bpod",
+      "line": 7,
+      "file": "setups/setup-a.yaml"
+    },
+    "/uses/sound": {
+      "level": "setup",
+      "origin": "setups/setup-a.yaml",
+      "key": "/setups/setup-a/uses/sound",
+      "line": 7,
+      "file": "setups/setup-a.yaml"
+    }
+  },
   "packages": {
     "msw-io": "0.0.0",
     "task-package": "1.0.0"

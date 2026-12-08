@@ -2,8 +2,10 @@
 
 A ``ResolvedRun`` holds everything the executing host needs and nothing it has to look
 up in the config: the selected entities with referenced files inlined, the settings of
-the running task (or procedure), and the subject's state for that task. Where each
-value came from is not part of it: the resolver returns that as a separate
+the running task (or procedure), and the subject's state for that task. It also
+carries, outside its hash, where each value came from (``provenance``: one
+:class:`Source` per leaf, the winner only). The chain of values each one replaced is
+not part of it: the resolver returns that beside the run, as a
 :class:`~murineshiftwork.config.provenance.Provenance` map.
 
 Three kinds of run resolve into this one model:
@@ -37,7 +39,7 @@ fields in :data:`HASH_SCOPE`: settings, the entities (``uses``, ``devices``,
 ``boxes``), the task with its version, the mode, the procedure and its preset, the
 checks, ``requires``, the package versions and the level-0 defaults hash. Everything that describes one resolution rather than
 what runs is outside it: ``run_id`` and the request placeholders, ``source``,
-``resolved_by``; so are the subject, its identity, state and
+``resolved_by``, ``provenance``; so are the subject, its identity, state and
 ``state_revision``, the
 setup and machine names, and the machine's ``os``, ``paths`` and ``services``, which
 are host facts the executing host may override at bind. Two sessions with the same
@@ -71,6 +73,7 @@ Level = Literal[
     "task",
     "mode",
     "subject",
+    "state",
     "procedure",
     "preset",
     "run",
@@ -79,7 +82,8 @@ Level = Literal[
 
 A session resolves ``defaults < machine < setup < task < mode < subject < run``; a
 procedure ``defaults < machine < setup < procedure < preset < run``; a check
-``machine < setup < run``.
+``machine < setup < run``. ``state`` is the machine-written subject state, a branch of
+its own beside the settings.
 """
 
 LEVELS: tuple[Level, ...] = get_args(Level)
@@ -87,7 +91,7 @@ LEVELS: tuple[Level, ...] = get_args(Level)
 RESOLVED_RUN_MODEL: Final = "msw.resolved_run"
 """The registry name of the payload model."""
 
-PAYLOAD_VERSION: Final = "1.0"
+PAYLOAD_VERSION: Final = "1.1"
 """The payload's ``schema_version`` this package writes (``major.minor``)."""
 
 KNOWN_FEATURES: Final[frozenset[str]] = frozenset()
@@ -129,6 +133,29 @@ class _Wire(BaseModel):
                 k: v if k in cls.model_fields else freeze(v) for k, v in data.items()
             }
         return data
+
+
+class Source(_Wire):
+    """Where one payload value came from: the winner of the merge at that leaf.
+
+    Attributes:
+        level: the config level, or ``None`` for a value the resolver made.
+        origin: a file label, ``pkg:<dist>==<version>:<name>`` for package
+            defaults, ``model:<name>`` for model defaults, ``cli:--set`` or
+            ``cli:-f[<n>]:<name>`` for run overrides, ``request`` for the run's
+            names and ids; ``None`` for a value the resolver made.
+        key: JSON pointer where it was written (in the config document, the
+            package defaults or the request).
+        line: 1-based line in that file, when known.
+        file: the file label when it came from a file (the same as ``origin``
+            then); kept for readers of the first payload version.
+    """
+
+    level: Level | None = None
+    origin: str | None = None
+    key: str | None = None
+    line: int | None = None
+    file: str | None = None
 
 
 class RunSource(_Wire):
@@ -215,6 +242,8 @@ class ResolvedRun(_Wire):
         identity: the subject's identity.
         secrets_required: names of the secrets the executing host must supply;
             each appears in the payload as ``{"secret": name}``.
+        provenance: JSON pointer of every other payload leaf to its
+            :class:`Source`; outside the hash.
         packages: distribution name to version of the packages used to resolve.
         defaults_sha256: hash of the task package's level-0 defaults, if given.
         payload_sha256: sha256 of the canonical JSON of :data:`HASH_SCOPE`.
@@ -247,6 +276,9 @@ class ResolvedRun(_Wire):
     state_revision: str | None = None
     identity: FrozenMap = Field(default_factory=FrozenDict)
     secrets_required: tuple[str, ...] = ()
+    provenance: Annotated[dict[str, Source], AfterValidator(FrozenDict)] = Field(
+        default_factory=FrozenDict
+    )
     packages: FrozenMap = Field(default_factory=FrozenDict)
     defaults_sha256: str | None = None
     payload_sha256: str = ""

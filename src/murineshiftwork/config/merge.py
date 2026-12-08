@@ -55,6 +55,21 @@ class Replaced(Generic[L]):
 History = dict[KeyPath, list[Replaced[L]]]
 """Leaf path to the leaves it replaced, newest first."""
 
+MergeAction = Literal["set", "inherit", "cleared"]
+"""What a merge did at a key: wrote a leaf, met an inherit marker that removed
+nothing (or kept the level below), or met one that removed an earlier value."""
+
+
+@dataclass(frozen=True)
+class MergeEvent(Generic[L]):
+    """One thing a merge did, in merge order: the key path, the label of the source
+    that did it, the action, and the value written (``None`` for a marker)."""
+
+    path: KeyPath
+    label: L
+    action: MergeAction
+    value: Any = None
+
 
 INHERIT: Final = "<inherit>"
 """The inherit marker: this file or level sets nothing at this key."""
@@ -119,6 +134,7 @@ def deep_merge(
     *,
     inherit: Literal["drop", "keep"],
     history: History[L] | None = None,
+    events: list[MergeEvent[L]] | None = None,
 ) -> None:
     """Merge ``src`` into ``dst`` in place and record ``label`` for each leaf written.
 
@@ -134,16 +150,23 @@ def deep_merge(
             keeps it (merging levels).
         history: when given, leaf path to the leaves it replaced; mutated. Kept in
             step with ``provenance``: a dropped leaf takes its history along.
+        events: when given, every set, inherit and clear is appended in order,
+            so the full chain at a key can be rebuilt later; mutated.
     """
     for k, v in src.items():
         key = str(k)
         p = (*path, key)
         if is_inherit(v):
-            if inherit == "drop" and key in dst:
+            cleared = inherit == "drop" and key in dst
+            if cleared:
                 del dst[key]
                 _drop_below(provenance, p)
                 if history is not None:
                     _drop_below(history, p)
+            if events is not None:
+                events.append(
+                    MergeEvent(p, _label(label, p), "cleared" if cleared else "inherit")
+                )
             continue
         if isinstance(v, Mapping) and isinstance(dst.get(key), dict):
             if not v:
@@ -151,15 +174,41 @@ def deep_merge(
             # an empty mapping is a leaf of its own, replaced by what merges into it
             replaced = [] if dst[key] else _take(dst[key], p, provenance, history)
             deep_merge(
-                dst[key], v, provenance, label, p, inherit=inherit, history=history
+                dst[key],
+                v,
+                provenance,
+                label,
+                p,
+                inherit=inherit,
+                history=history,
+                events=events,
             )
             _attach(replaced, dst[key], p, history)
             continue
         replaced = _take(dst[key], p, provenance, history) if key in dst else []
+        if events is not None:
+            for marker in _markers(v, p):
+                events.append(MergeEvent(marker, _label(label, marker), "inherit"))
         dst[key] = _copy(v)
-        for leaf, _ in iter_leaves(dst[key], p):
-            provenance[leaf] = label(leaf) if callable(label) else label
+        for leaf, value in iter_leaves(dst[key], p):
+            provenance[leaf] = _label(label, leaf)
+            if events is not None:
+                events.append(MergeEvent(leaf, provenance[leaf], "set", value))
         _attach(replaced, dst[key], p, history)
+
+
+def _markers(value: Any, path: KeyPath) -> Iterator[KeyPath]:
+    """Yield the paths of inherit markers inside a mapping copied whole."""
+    if isinstance(value, Mapping):
+        for k, v in value.items():
+            if is_inherit(v):
+                yield (*path, str(k))
+            else:
+                yield from _markers(v, (*path, str(k)))
+
+
+def _label(label: L | Callable[[KeyPath], L], path: KeyPath) -> L:
+    return label(path) if callable(label) else label
 
 
 def _take(

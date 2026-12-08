@@ -274,7 +274,7 @@ def test_null_from_a_later_file_replaces(tmp_path):
     )
     run, prov = resolution_of(load_config(TREE, [override]), "setup-a", S1, "task_a")
     assert run.settings["sound"]["reward"]["frequency"] is None
-    assert prov["/settings/sound/reward/frequency"].file == ("extra[0]:override.yaml")
+    assert prov["/settings/sound/reward/frequency"].file == ("cli:-f[0]:override.yaml")
 
 
 def test_inherit_in_a_later_file_shows_the_level_below(tmp_path):

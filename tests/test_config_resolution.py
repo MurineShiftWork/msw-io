@@ -35,7 +35,6 @@ from murineshiftwork.config import (
     resolve,
     state_revision,
 )
-from murineshiftwork.session_model import RunRecord
 
 
 @pytest.fixture
@@ -266,18 +265,86 @@ def test_check_and_session_hashes_differ(config):
 # --- provenance --------------------------------------------------------------------------
 
 
-def test_provenance_covers_every_leaf_and_stays_out_of_the_payload(config):
+def test_every_payload_leaf_has_a_provenance_record(config):
     run, prov = resolution_of(config, "setup-c", S2, PS, mode="habituation")
-    assert set(prov) == set(payload_leaves(run))
-    assert "provenance" not in json.loads(run.to_json())
+    leaves = set(payload_leaves(run))
+    assert set(prov) == leaves
+    # The payload carries the winner per leaf, outside its hash, never the chain.
+    data = json.loads(run.to_json())
+    assert set(data["provenance"]) == leaves
+    assert not any("overrode" in rec for rec in data["provenance"].values())
+    assert run.provenance == prov.winners()
+    stripped = run.model_copy(update={"provenance": {}})
+    assert stripped.compute_hash() == run.payload_sha256
     kinds = {leaf.origin.kind for leaf in prov.values()}
     assert kinds == {"package", "config", "request", "resolver"}
-    assert prov["/run_id"].origin.kind == "request"
+    assert prov["/run_id"].origin.origin == "request"
     assert prov["/payload_sha256"].origin.kind == "resolver"
     assert prov["/machine/name"].origin.key == "/setups/setup-c/machine"
     assert prov["/uses/bpod"].origin.file == "setups/setup-c.yaml"
     assert prov["/task/version"].origin.kind == "package"
     assert prov["/identity/project"].origin.key == f"/subjects/{S2}/identity/project"
+
+
+def test_record_names_origin_key_and_line(config):
+    run, prov = resolution_of(
+        config,
+        "setup-a",
+        S1,
+        "task_a",
+        sets=["setup:barcode.bits=24"],
+        package="task-package",
+    )
+    src = run.provenance["/settings/sound/reward/frequency"]
+    assert (src.level, src.origin, src.key, src.line) == (
+        "subject",
+        f"subjects/{S1}.yaml",
+        f"/subjects/{S1}/settings/sound/reward/frequency",
+        8,
+    )
+    default = run.provenance["/settings/barcode/bit_duration_ms"]
+    assert (default.level, default.origin, default.line) == (
+        "defaults",
+        "pkg:task-package==1.0.0:task_a",
+        None,
+    )
+    cli = run.provenance["/settings/barcode/bits"]
+    assert (cli.level, cli.origin) == ("setup", "cli:--set")
+    state = run.provenance["/state/curriculum/level"]
+    assert (state.level, state.file) == ("state", f"subjects/{S1}.yaml")
+    assert prov["/settings/barcode/bits"].overrode[0].origin == (
+        "pkg:task-package==1.0.0:task_a"
+    )
+
+
+def test_payload_with_provenance_reads_back(config):
+    run = resolution_of(config, "setup-a", S1, "task_a").run
+    back = ResolvedRun.from_json(run.to_json())
+    assert back == run
+    assert back.provenance["/settings/barcode/bits"].level == "defaults"
+
+
+def test_loaded_config_keeps_merge_events_and_lines(tmp_path):
+    override = tmp_path / "override.yaml"
+    override.write_text(
+        f"schema_version: 3\nsubjects:\n  {S1}:\n    settings:\n"
+        "      sound: {reward: {frequency: <inherit>, novalue: <inherit>}}\n",
+        encoding="utf-8",
+    )
+    loaded = load_config(TREE, [override])
+    path = ("subjects", S1, "settings", "sound", "reward")
+    events = [
+        (e.action, e.label, e.path[-1])
+        for e in loaded.events
+        if e.path[: len(path)] == path and e.path[-1] in ("frequency", "novalue")
+    ]
+    assert events == [
+        ("set", f"subjects/{S1}.yaml", "frequency"),
+        ("cleared", "cli:-f[0]:override.yaml", "frequency"),
+        ("inherit", "cli:-f[0]:override.yaml", "novalue"),
+    ]
+    assert loaded.line("cli:-f[0]:override.yaml", (*path, "frequency")) == 5
+    assert loaded.line(f"subjects/{S1}.yaml", ("subjects", S1, "id")) == 5
 
 
 def test_provenance_records_the_file_a_later_file_replaced(tmp_path):
@@ -289,7 +356,7 @@ def test_provenance_records_the_file_a_later_file_replaced(tmp_path):
     )
     _, prov = resolution_of(load_config(TREE, [override]), "setup-a", S1, "task_a")
     leaf = prov["/settings/sound/reward/frequency"]
-    assert leaf.file == "extra[0]:override.yaml"
+    assert leaf.file == "cli:-f[0]:override.yaml"
     assert [(o.level, o.file, o.value) for o in leaf.overrode] == [
         ("subject", f"subjects/{S1}.yaml", 10000),
         ("task", "tasks/task_a.yaml", -1),
@@ -310,13 +377,8 @@ def test_provenance_of_a_subtree_replaced_by_a_scalar(config):
     }
 
 
-def test_provenance_round_trips_through_the_run_record(config):
-    run, prov = resolution_of(config, "setup-a", S1, "task_a")
-    record = RunRecord(
-        request=request("setup-a", S1, "task_a"), resolved=run, provenance=prov
-    )
-    back = RunRecord.from_json(record.to_json())
-    assert back.provenance_map() == prov
+def test_provenance_map_round_trips_as_data(config):
+    _, prov = resolution_of(config, "setup-a", S1, "task_a")
     assert prov.for_prefix("/settings/barcode").keys() == {
         "/settings/barcode/bit_duration_ms",
         "/settings/barcode/bits",

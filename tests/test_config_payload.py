@@ -101,7 +101,7 @@ def test_json_and_yaml_round_trip(config):
 def test_payload_records_version_and_features(run):
     data = json.loads(run.to_json())
     assert data["model"] == "msw.resolved_run"
-    assert data["schema_version"] == PAYLOAD_VERSION == "1.0"
+    assert data["schema_version"] == PAYLOAD_VERSION == "1.1"
     assert data["config_schema_version"] == 3
     assert data["features"] == []
 
@@ -274,7 +274,7 @@ def test_hash_is_the_same_for_one_file_and_split_layouts(tmp_path):
     b, b_prov = resolution_of(load_config(one), "setup-c", S2, PS, mode="habituation")
     assert a_prov != b_prov
     assert a_prov.keys() == b_prov.keys()
-    assert a == b
+    assert a.model_dump(exclude={"provenance"}) == b.model_dump(exclude={"provenance"})
     c = run_of(one_fragment_config(), "setup-c", S2, PS, mode="habituation")
     assert c.payload_sha256 == a.payload_sha256
 

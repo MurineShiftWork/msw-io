@@ -2,8 +2,9 @@
 
 ``run.json`` (model ``msw.run``) is what was asked: the run request as the requester
 sent it and the resolved run verbatim, so an ad hoc ``--set`` is visible as such and
-the payload can be checked against its hash. The resolution's provenance (where each
-value came from) is stored next to them; it is not part of the hashed payload. ``bound.json`` (model ``msw.bound_run``)
+the payload can be checked against its hash. The resolved run carries where each of
+its values came from (outside its hash); what each value replaced is not stored, it
+is recomputed from the config when asked. ``bound.json`` (model ``msw.bound_run``)
 is what the executing host derived when it bound the run: device nodes, expanded
 paths, service endpoints, valve open times, its own package versions. It names the
 secrets it used and where each came from, never their values.
@@ -17,11 +18,10 @@ from __future__ import annotations
 import hashlib
 from typing import Any, Literal, Self
 
-from pydantic import AwareDatetime, Field, field_validator, model_validator
+from pydantic import AwareDatetime, Field, model_validator
 
 from murineshiftwork.components import register
 from murineshiftwork.config import (
-    Provenance,
     ResolvedRun,
     RunRequest,
     canonical_json,
@@ -35,26 +35,12 @@ from murineshiftwork.session_model.base import (
 
 @register
 class RunRecord(VersionedFile):
-    """``run.json``: the request, the resolved run verbatim and its provenance.
-
-    Attributes:
-        request: the run request as sent.
-        resolved: the resolved run, verbatim.
-        provenance: JSON pointer of each payload leaf to its origin and what it
-            overrode (``Provenance.to_data()``); empty when the resolver's
-            provenance was not kept.
-    """
+    """``run.json``: the request and the resolved run, verbatim."""
 
     model: Literal["msw.run"] = "msw.run"
     schema_version: str = "1.0"
     request: RunRequest
     resolved: ResolvedRun
-    provenance: dict[str, Any] = Field(default_factory=dict)
-
-    @field_validator("provenance", mode="before")
-    @classmethod
-    def _provenance_data(cls, value: Any) -> Any:
-        return value.to_data() if isinstance(value, Provenance) else value
 
     @model_validator(mode="after")
     def _same_run(self) -> Self:
@@ -64,10 +50,6 @@ class RunRecord(VersionedFile):
                 f"run's {self.resolved.run_id}"
             )
         return self
-
-    def provenance_map(self) -> Provenance:
-        """Return the stored provenance as a :class:`Provenance`."""
-        return Provenance.from_data(self.provenance)
 
     @property
     def payload_sha256(self) -> str:

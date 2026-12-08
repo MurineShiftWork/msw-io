@@ -60,6 +60,7 @@ from murineshiftwork.config.errors import (
     UnknownNameError,
     UnresolvedReferenceError,
 )
+from murineshiftwork.config.frozen import FrozenDict
 from murineshiftwork.config.loader import LoadedConfig
 from murineshiftwork.config.merge import (
     History,
@@ -108,6 +109,9 @@ MSW_IO_DIST = "msw-io"
 
 _DRIVE = re.compile(r"^[A-Za-z]:")
 _SETTINGS = TypeAdapter(Settings)
+CLI_SET = "cli:--set"
+"""Origin of a value from the request's overrides (``--set``, at any level)."""
+
 _REQUEST_FIELDS = frozenset(
     {"kind", "run_id", "container", "parent_run_id", "group", "mode", "checks"}
 )
@@ -207,6 +211,7 @@ def resolve(
     package_presets: Mapping[str, Mapping[str, Any]] | None = None,
     task_version: int | None = None,
     package_versions: Mapping[str, str] | None = None,
+    package: str | None = None,
     known_tasks: Iterable[str] = (),
     known_procedures: Iterable[str] = (),
     source: RunSource | None = None,
@@ -233,6 +238,9 @@ def resolve(
         package_versions: distribution name to version of the packages used to
             resolve (the task package); the installed msw-io version is added
             unless given here.
+        package: distribution name of the package that supplies
+            ``package_defaults``; with its version in ``package_versions`` the
+            provenance origin of a default reads ``pkg:<dist>==<version>:<name>``.
         known_tasks: task names known besides the document's (installed task
             packages). When given, a session's task must be one of them or have
             a document entry.
@@ -256,11 +264,13 @@ def resolve(
     """
     if isinstance(config, LoadedConfig):
         doc, sources, history = config.document, config.sources, config.history
+        line_of: Callable[[str | None, KeyPath], int | None] = config.line
         source = source or config.source
         if load_reference is None and config.root is not None:
             load_reference = file_reference_loader(config.root)
     else:
         doc, sources, history = config, {}, {}
+        line_of = _no_line
     source = source or RunSource()
 
     setup_name = request.setup
@@ -393,7 +403,16 @@ def resolve(
     _check_scoped_blocks(levels, known)
 
     # --- settings by level -----------------------------------------------------
-    trace = _Trace(sources, history)
+    name = task or procedure or ""
+    pkg_origin = f"pkg:{name}"
+    if package is not None:
+        dist_version = (package_versions or {}).get(package)
+        pkg_origin = (
+            f"pkg:{package}=={dist_version}:{name}"
+            if dist_version
+            else (f"pkg:{package}:{name}")
+        )
+    trace = _Trace(sources, history, line_of, pkg_origin)
     settings: dict[str, Any] = {}
     settings_label: dict[KeyPath, _Label] = {}
     settings_history: History[_Label] = {}
@@ -500,10 +519,17 @@ def resolve(
     provenance = Provenance(
         {
             to_pointer(path): rules.leaf(path)
-            for path, _ in iter_leaves(run.model_dump(mode="json"))
+            for path, _ in iter_leaves(
+                run.model_dump(mode="json", exclude={"provenance"})
+            )
         }
     )
+    run = run.model_copy(update={"provenance": FrozenDict(provenance.winners())})
     return Resolution(run, provenance)
+
+
+def _no_line(label: str | None, path: KeyPath) -> int | None:
+    return None
 
 
 def find_secrets(payload: Any) -> dict[str, str]:
@@ -546,9 +572,13 @@ class _Trace:
         self,
         sources: Mapping[KeyPath, str],
         history: Mapping[KeyPath, list[Replaced[str]]],
+        line_of: Callable[[str | None, KeyPath], int | None],
+        package_origin: str,
     ) -> None:
         self.sources = sources
         self.history = history
+        self.line_of = line_of
+        self.package_origin = package_origin
 
     def file(self, doc_key: KeyPath) -> str | None:
         """Return the file that wrote ``doc_key``, or the nearest one above it."""
@@ -561,22 +591,24 @@ class _Trace:
     def config(self, level: Level, doc_key: KeyPath) -> _Label:
         """Return the label of a config value with the earlier files it replaced."""
         beaten = tuple(
-            ValueOrigin(
-                kind="config",
-                level=level,
-                file=r.label,
-                key=to_pointer(r.path),
-                value=r.value,
-            )
+            self.from_file(level, r.label, r.path, r.value)
             for r in self.history.get(doc_key, [])
         )
-        origin = ValueOrigin(
+        return _Label(self.from_file(level, self.file(doc_key), doc_key), beaten)
+
+    def from_file(
+        self, level: Level, file: str | None, doc_key: KeyPath, value: Any = None
+    ) -> ValueOrigin:
+        """Return the origin of a value written at ``doc_key`` in ``file``."""
+        return ValueOrigin(
             kind="config",
             level=level,
-            file=self.file(doc_key),
+            origin=file,
+            file=file,
             key=to_pointer(doc_key),
+            line=self.line_of(file, doc_key),
+            value=value,
         )
-        return _Label(origin, beaten)
 
 
 @dataclass
@@ -600,7 +632,10 @@ class _Block:
             key = (*self.key_prefix, *leaf[self.nest_strip :])
             if self.kind == "config":
                 return trace.config(self.level, key)
-            origin = ValueOrigin(kind=self.kind, level=self.level, key=to_pointer(key))
+            label = trace.package_origin if self.kind == "package" else CLI_SET
+            origin = ValueOrigin(
+                kind=self.kind, level=self.level, origin=label, key=to_pointer(key)
+            )
             return _Label(origin)
 
         return label
@@ -648,11 +683,15 @@ class _Rules:
                 return self._config("subject", (*subject, "identity", *rest))
             if head == "state":
                 key = (*subject, "state", "tasks", str(self.task), *rest)
-                return self._config("subject", key)
+                return self._config("state", key)
         if head == "task" and rest == ("version",):
             if self.task_version_given:
                 return LeafProvenance(
-                    origin=ValueOrigin(kind="package", level="defaults")
+                    origin=ValueOrigin(
+                        kind="package",
+                        level="defaults",
+                        origin=self.trace.package_origin,
+                    )
                 )
             return self._config("task", ("tasks", str(self.task), "version"))
         if head == "procedure" and rest:
@@ -683,7 +722,11 @@ class _Rules:
             if tail[:1] == ("content",):
                 file = f"{self.source_id}:{reference}" if self.source_id else reference
                 origin = ValueOrigin(
-                    kind="config", level="machine", file=file, key=to_pointer(tail[1:])
+                    kind="config",
+                    level="machine",
+                    origin=file,
+                    file=file,
+                    key=to_pointer(tail[1:]),
                 )
                 return LeafProvenance(origin=origin)
             if tail == ("file",):
@@ -698,7 +741,9 @@ class _Rules:
 
 def _from_request(path: KeyPath) -> LeafProvenance:
     return LeafProvenance(
-        origin=ValueOrigin(kind="request", level="run", key=to_pointer(path))
+        origin=ValueOrigin(
+            kind="request", level="run", origin="request", key=to_pointer(path)
+        )
     )
 
 
