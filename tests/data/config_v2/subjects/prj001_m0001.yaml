@@ -1,0 +1,19 @@
+---
+schema_version: 2
+name: prj001_m0001
+registered: '2026-08-05T16:02:31'
+project: proj-a
+experiment: ''
+comment: ''
+aliases: []
+task_overrides:
+  task_a:
+    trial: {rewards_ul: [0, 0, 0, 2.5]}
+    reward_sound: {frequency: -1, amplitude: 0.1}
+    stop: {duration_min: {value: 60}}
+    unknown_key: 1
+task_state:
+  task_a:
+    curriculum:
+      levels:
+        default: {level: 19, updated: '2026-11-30T16:45:44'}
