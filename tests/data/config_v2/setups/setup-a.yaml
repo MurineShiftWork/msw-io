@@ -1,0 +1,27 @@
+---
+name: setup-a
+devices:
+  bpod: {type: bpod, port: COM1}
+  stage:
+    type: stage_tower
+    port_by_path: pci-0000:00:14.0-usb-0:1:1.0-port0
+    axes: {y: {id: 21, position_min: 200, position_max: 700}}
+calibrations:
+  bpod_valve:
+    '1':
+      updated: '2026-06-04T14:22:59'
+      points: [[0.0122, 0.566], [0.0581, 4.0], [0.15, 12.25]]
+    '2':
+      updated: '2026-06-04T14:16:30'
+      points: [[0.0114, 0.824], [0.0807, 6.528], [0.15, 13.142]]
+camera_failure: continue
+hooks:
+  pre_task: []
+  post_task: [plugin_a.PushHook]
+open_ephys_url: ''
+task_overrides:
+  task_a:
+    barcode: {bit_duration_ms: 100.0}
+  task_b:
+    barcode_bit_duration_ms: 50.0
+    HARDWARE_PORT_LEFT: 1

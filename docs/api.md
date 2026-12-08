@@ -200,3 +200,15 @@ file models (`model` + `schema_version`). The config and session models build on
     options:
       members: [apply_subject_state, AppliedState]
       show_source: false
+
+## Reading v2 config trees
+
+::: murineshiftwork.config.v2.reader
+    options:
+      members: [read_v2_tree, V2Reading, Issue]
+      show_source: false
+
+::: murineshiftwork.config.v2.aliases
+    options:
+      members: [AliasTable, Alias, Translation, CONVERSIONS]
+      show_source: false
