@@ -25,6 +25,7 @@ from murineshiftwork.session_model.base import (
     UuidStr,
     VersionedFile,
 )
+from murineshiftwork.session_model.state import StateApply
 
 
 class SessionIdentity(DataModel):
@@ -99,6 +100,8 @@ class Session(VersionedFile):
         reward: port number to what its line delivers (modality, substance).
         host: the executing host's facts (hostname, platform, user).
         host_session: the host session this acquisition belongs to (ephys).
+        state_apply: in the end version, what applying the run's state
+            updates did: the updates applied and the conflicts met.
         summary: the task's end-of-session slot, typed per task later.
         metadata: free-form operator metadata (``-m KEY=VALUE``).
     """
@@ -118,6 +121,7 @@ class Session(VersionedFile):
     ended_at: AwareDatetime | None = None
     stop_reason: str | None = None
     counts: Counts | None = None
+    state_apply: StateApply | None = None
     summary: dict[str, Any] = Field(default_factory=dict)
     metadata: dict[str, Any] = Field(default_factory=dict)
 
