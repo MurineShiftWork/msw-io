@@ -362,3 +362,19 @@ def test_file_models_are_registered():
         assert lookup(name, version) is cls
     loaded = REGISTRY.load(make_session().to_data())
     assert loaded == make_session()
+
+
+def test_session_end_version_carries_state_apply():
+    from murineshiftwork.session_model import StateApply, StateConflict, StateTarget
+
+    conflict = StateConflict(
+        update_uuid=str(uuid.uuid4()),
+        target=StateTarget(kind="subject", name="sub_m0000001_001"),
+        path="/state/tasks/sequence/curriculum/levels/A",
+        kept_run=SESSION_UUID,
+        dropped_run=str(uuid.uuid4()),
+        dropped_value={"level": 11},
+    )
+    applied = StateApply(applied=[str(uuid.uuid4())], conflicts=[conflict])
+    session = make_session(state_apply=applied)
+    assert Session.from_yaml(session.to_yaml()).state_apply == applied

@@ -8,6 +8,9 @@
 | ``<base>.msw.trials.jsonl`` | ``msw.trials`` 2.0 | ``TrialsHeader`` + ``Trial`` | header, then one line per row, appended |
 | ``<base>.msw.state.jsonl`` | ``msw.state_updates`` 1.0 | ``StateUpdate`` | one line per update, appended |
 
+A run returns a ``RunResult`` (``msw.run_result`` 1.0), the same envelope for every
+kind of run and wherever it ran.
+
 Every file declares ``model`` and ``schema_version`` (``major.minor``) and its class is
 registered in the shared model registry; a reader reads any minor of its major and
 keeps fields it does not know. Shared parts (reward, trial time, clocks, statuses) are
@@ -29,6 +32,12 @@ from murineshiftwork.session_model.base import (
     loads_strict,
     strict_json,
 )
+from murineshiftwork.session_model.result import (
+    STATE_CONFLICT,
+    RunMessage,
+    RunResult,
+    state_conflict_warnings,
+)
 from murineshiftwork.session_model.run_record import BoundRecord, RunRecord
 from murineshiftwork.session_model.session import (
     SESSION_FILES,
@@ -40,6 +49,9 @@ from murineshiftwork.session_model.session import (
 )
 from murineshiftwork.session_model.state import (
     STATE_TARGET_KINDS,
+    NotApplied,
+    StateApply,
+    StateConflict,
     StateTarget,
     StateUpdate,
     read_state_text,
@@ -55,6 +67,13 @@ from murineshiftwork.session_model.trial import (
 )
 
 __all__ = [
+    "STATE_CONFLICT",
+    "NotApplied",
+    "RunMessage",
+    "RunResult",
+    "StateApply",
+    "StateConflict",
+    "state_conflict_warnings",
     "READ_CONTEXT",
     "SESSION_FILES",
     "STATE_TARGET_KINDS",
