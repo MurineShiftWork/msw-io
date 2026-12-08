@@ -1,0 +1,336 @@
+"""Run result, state update apply with conflicts, and the files connector."""
+
+from __future__ import annotations
+
+import shutil
+import uuid
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from config_v3_support import RUN_ID, S1, TREE, resolution_of
+from pydantic import ValidationError
+
+from murineshiftwork.config import load_config, state_revision
+from murineshiftwork.output import (
+    FilesConnector,
+    OutputConnector,
+    apply_subject_state,
+)
+from murineshiftwork.session_model import (
+    STATE_CONFLICT,
+    BoundRecord,
+    RunRecord,
+    RunResult,
+    StateApply,
+    StateUpdate,
+    read_state_text,
+)
+from murineshiftwork.session_model.state import StateTarget
+
+T0 = datetime(2026, 12, 1, 9, 30, tzinfo=UTC)
+OTHER_RUN = "00000000-0000-4000-8000-0000000000aa"
+LEVELS = "/state/tasks/task_a/curriculum/levels"
+
+
+def update(seq: int, path: str, value, *, basis, before=None, op="set", run=RUN_ID):
+    return StateUpdate(
+        run_id=run,
+        seq=seq,
+        at=T0 + timedelta(minutes=seq),
+        target=StateTarget(kind="subject", name=S1),
+        path=path,
+        op=op,
+        value=value,
+        basis=basis,
+        before=before,
+    )
+
+
+def base_state(level: int = 4, marker: dict | None = None) -> dict:
+    state: dict = {"tasks": {"task_a": {"curriculum": {"levels": {"A": level}}}}}
+    if marker:
+        state["updated"] = marker
+    return state
+
+
+# --- RunResult -------------------------------------------------------------------------
+
+
+def test_run_result_derives_ok_and_round_trips():
+    result = RunResult(run_id=RUN_ID, kind="session", status="stopped")
+    assert result.ok
+    assert not RunResult(run_id=RUN_ID, kind="check", status="failed", exit_code=1).ok
+    assert RunResult.from_json(result.to_json()) == result
+
+
+@pytest.mark.parametrize(
+    ("fields", "match"),
+    [
+        ({"status": "running"}, "not 'running'"),
+        ({"status": "aborted", "ok": True}, "does not match"),
+    ],
+)
+def test_run_result_refuses(fields, match):
+    with pytest.raises(ValidationError, match=match):
+        RunResult(run_id=RUN_ID, kind="session", **fields)
+
+
+def test_run_result_refuses_updates_of_another_run():
+    other = update(0, f"{LEVELS}/A", 5, basis="x", run=OTHER_RUN)
+    with pytest.raises(ValidationError, match="belongs to run"):
+        RunResult(
+            run_id=RUN_ID, kind="session", status="complete", state_updates=[other]
+        )
+
+
+# --- apply ------------------------------------------------------------------------------
+
+
+def test_same_revision_applies_and_marks_the_run():
+    state = base_state()
+    rev = state_revision(state)
+    done = apply_subject_state(
+        state,
+        [
+            update(0, f"{LEVELS}/A", 5, basis=rev),
+            update(1, f"{LEVELS}/B", 1, basis=rev),
+        ],
+        subject=S1,
+        run_id=RUN_ID,
+        started_at=T0,
+    )
+    assert done.state["tasks"]["task_a"]["curriculum"]["levels"] == {"A": 5, "B": 1}
+    assert len(done.result.applied) == 2 and not done.result.conflicts
+    assert done.state["updated"] == {
+        "run_id": RUN_ID,
+        "started_at": T0.isoformat(),
+        "revision": state_revision(done.state),
+    }
+    assert state["tasks"]["task_a"]["curriculum"]["levels"] == {"A": 4}
+
+
+def test_stale_basis_on_an_untouched_path_applies_without_conflict():
+    state = base_state()
+    done = apply_subject_state(
+        state,
+        [update(0, f"{LEVELS}/A", 5, basis="old", before=4)],
+        subject=S1,
+        run_id=RUN_ID,
+        started_at=T0,
+    )
+    assert done.result.applied and not done.result.conflicts
+
+
+def test_later_run_wins_a_conflict_and_it_is_recorded():
+    marker = {
+        "run_id": OTHER_RUN,
+        "started_at": (T0 - timedelta(hours=1)).isoformat(),
+        "revision": "r",
+    }
+    state = base_state(level=9, marker=marker)
+    updates = [
+        update(0, f"{LEVELS}/A", 5, basis="old", before=4),
+        update(1, f"{LEVELS}/A", 6, basis="old", before=4),
+    ]
+    done = apply_subject_state(state, updates, subject=S1, run_id=RUN_ID, started_at=T0)
+    assert done.state["tasks"]["task_a"]["curriculum"]["levels"]["A"] == 6
+    assert len(done.result.applied) == 2
+    [conflict] = done.result.conflicts
+    assert (conflict.kept_run, conflict.dropped_run, conflict.dropped_value) == (
+        RUN_ID,
+        OTHER_RUN,
+        9,
+    )
+
+
+def test_earlier_run_loses_a_conflict_and_is_not_applied():
+    marker = {
+        "run_id": OTHER_RUN,
+        "started_at": (T0 + timedelta(hours=1)).isoformat(),
+        "revision": "r",
+    }
+    state = base_state(level=9, marker=marker)
+    done = apply_subject_state(
+        state,
+        [update(0, f"{LEVELS}/A", 5, basis="old", before=4)],
+        subject=S1,
+        run_id=RUN_ID,
+        started_at=T0,
+    )
+    assert done.state == state
+    assert not done.result.applied
+    [conflict] = done.result.conflicts
+    assert (conflict.kept_run, conflict.dropped_run, conflict.dropped_value) == (
+        OTHER_RUN,
+        RUN_ID,
+        5,
+    )
+    assert "started later" in done.result.not_applied[0].reason
+
+
+def test_applying_a_run_twice_changes_nothing():
+    state = base_state()
+    updates = [update(0, f"{LEVELS}/A", 5, basis=state_revision(state))]
+    once = apply_subject_state(state, updates, subject=S1, run_id=RUN_ID, started_at=T0)
+    twice = apply_subject_state(
+        once.state, updates, subject=S1, run_id=RUN_ID, started_at=T0
+    )
+    assert twice.state == once.state
+    assert not twice.result.applied
+    assert twice.result.not_applied[0].reason == "already applied"
+
+
+def test_merge_and_append_ops():
+    state = base_state()
+    rev = state_revision(state)
+    done = apply_subject_state(
+        state,
+        [
+            update(
+                0,
+                "/state/tasks/task_a/curriculum",
+                {"levels": {"B": 2}},
+                basis=rev,
+                op="merge",
+            ),
+            update(
+                1, "/state/tasks/task_a/history", {"level": 5}, basis=rev, op="append"
+            ),
+        ],
+        subject=S1,
+        run_id=RUN_ID,
+        started_at=T0,
+    )
+    task = done.state["tasks"]["task_a"]
+    assert task["curriculum"]["levels"] == {"A": 4, "B": 2}
+    assert task["history"] == [{"level": 5}]
+
+
+@pytest.mark.parametrize(
+    "path", ["/state/updated/run_id", "/settings/x", "/state/tasks"]
+)
+def test_paths_outside_task_state_are_refused(path):
+    with pytest.raises(ValueError, match="not below"):
+        apply_subject_state(
+            base_state(),
+            [update(0, path, 1, basis="x")],
+            subject=S1,
+            run_id=RUN_ID,
+            started_at=T0,
+        )
+
+
+def test_other_targets_are_reported_not_applied():
+    box = update(0, "/state/tasks/x/y", 1, basis="x").model_copy(
+        update={"target": StateTarget(kind="box", name="box-a")}
+    )
+    done = apply_subject_state(
+        base_state(), [box], subject=S1, run_id=RUN_ID, started_at=T0
+    )
+    assert not done.result.applied and "box box-a" in done.result.not_applied[0].reason
+
+
+def test_conflicts_become_run_result_warnings():
+    marker = {"run_id": OTHER_RUN, "started_at": T0.isoformat(), "revision": "r"}
+    done = apply_subject_state(
+        base_state(9, marker),
+        [update(0, f"{LEVELS}/A", 5, basis="old", before=4)],
+        subject=S1,
+        run_id=RUN_ID,
+        started_at=T0 + timedelta(seconds=1),
+    )
+    result = RunResult(run_id=RUN_ID, kind="session", status="complete")
+    result = result.with_state_apply(done.result)
+    assert [w.code for w in result.warnings] == [STATE_CONFLICT]
+    assert result.warnings[0].data["dropped_run"] == OTHER_RUN
+
+
+# --- files connector --------------------------------------------------------------------
+
+
+@pytest.fixture
+def tree(tmp_path):
+    root = tmp_path / "cfg"
+    shutil.copytree(TREE, root)
+    return root
+
+
+@pytest.fixture
+def connector(tmp_path, tree):
+    session = tmp_path / "session"
+    session.mkdir()
+    return FilesConnector(session, "base", config_root=tree)
+
+
+def test_connector_implements_the_protocol(connector):
+    assert isinstance(connector, OutputConnector)
+
+
+def test_run_and_bound_records_are_written_once(tree, connector):
+    run, _ = resolution_of(load_config(tree), "setup-a", S1, "task_a")
+    from config_v3_support import request
+
+    record = RunRecord(request=request("setup-a", S1, "task_a"), resolved=run)
+    path = connector.store_run(record)
+    assert path.endswith("base.msw.run.json")
+    assert RunRecord.from_json(connector.path("run").read_text()) == record
+    with pytest.raises(FileExistsError):
+        connector.store_run(record)
+    bound = BoundRecord(run_id=RUN_ID, payload_sha256=run.payload_sha256, bound_at=T0)
+    connector.store_bound(bound)
+    with pytest.raises(FileExistsError):
+        connector.store_bound(bound)
+    assert set(connector.files) == {"run", "bound", "state"}
+
+
+def test_state_lines_are_appended_in_order(connector):
+    updates = [update(i, f"{LEVELS}/A", 5 + i, basis="r") for i in range(3)]
+    for u in updates:
+        connector.record_state(u)
+    assert read_state_text(connector.path("state").read_text()) == updates
+    with pytest.raises(ValueError, match="expected 3"):
+        connector.record_state(update(5, f"{LEVELS}/A", 1, basis="r"))
+    with pytest.raises(ValueError, match="of run"):
+        connector.record_state(update(3, f"{LEVELS}/A", 1, basis="r", run=OTHER_RUN))
+
+
+def test_state_file_is_created_exclusively(tmp_path, tree):
+    (tmp_path / "base.msw.state.jsonl").write_text("", encoding="utf-8")
+    connector = FilesConnector(tmp_path, "base", config_root=tree)
+    with pytest.raises(FileExistsError):
+        connector.record_state(update(0, f"{LEVELS}/A", 1, basis="r"))
+
+
+def test_apply_writes_state_that_the_next_resolve_reads(tree, connector):
+    run, _ = resolution_of(load_config(tree), "setup-a", S1, "task_a")
+    updates = [
+        update(
+            0,
+            "/state/tasks/task_a/curriculum/level",
+            13,
+            basis=run.state_revision,
+            before=12,
+        )
+    ]
+    applied = connector.apply_state(updates, run_id=RUN_ID, started_at=T0)
+    assert applied.applied == [updates[0].update_uuid] and not applied.conflicts
+    assert (tree / "state" / f"{S1}.yaml").is_file()
+    again, prov = resolution_of(
+        load_config(tree), "setup-a", S1, "task_a", run_id=str(uuid.uuid4())
+    )
+    assert again.state["curriculum"]["level"] == 13
+    assert prov["/state/curriculum/level"].file == f"state/{S1}.yaml"
+    marker = load_config(tree).document.subjects[S1].state.updated
+    assert marker is not None and marker.revision == again.state_revision
+    # The same run applied again changes nothing.
+    second = connector.apply_state(updates, run_id=RUN_ID, started_at=T0)
+    assert not second.applied
+
+
+def test_apply_without_config_root_applies_nothing(tmp_path):
+    connector = FilesConnector(tmp_path, "base")
+    applied = connector.apply_state(
+        [update(0, f"{LEVELS}/A", 1, basis="r")], run_id=RUN_ID, started_at=T0
+    )
+    assert isinstance(applied, StateApply)
+    assert applied.not_applied[0].reason == "no config store"

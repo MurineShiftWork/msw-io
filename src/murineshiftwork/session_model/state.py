@@ -115,3 +115,46 @@ def read_state_text(text: str) -> list[StateUpdate]:
                 f"got seq {update.seq} of run {update.run_id}"
             )
     return updates
+
+
+class StateConflict(DataModel):
+    """Two runs changed the same state; the one that started later was kept.
+
+    Attributes:
+        update_uuid: the update of this run that met the conflict.
+        target: the entity written to.
+        path: JSON pointer into the target.
+        kept_run: the run whose value stays.
+        dropped_run: the run whose value was replaced or not applied; ``None``
+            when the store does not record which run wrote its value.
+        dropped_value: the value that lost.
+    """
+
+    update_uuid: UuidStr
+    target: StateTarget
+    path: str
+    kept_run: str | None
+    dropped_run: str | None
+    dropped_value: Any = None
+
+
+class NotApplied(DataModel):
+    """An update the applier did not apply, and why."""
+
+    update_uuid: UuidStr
+    reason: str
+
+
+class StateApply(DataModel):
+    """What applying one run's state updates did (the session file's ``state_apply``).
+
+    Attributes:
+        applied: ids of the updates applied, in order.
+        conflicts: every conflict met, whichever run won it.
+        not_applied: updates left out: lost a conflict, already applied, or
+            for a target this applier does not write.
+    """
+
+    applied: list[UuidStr] = Field(default_factory=list)
+    conflicts: list[StateConflict] = Field(default_factory=list)
+    not_applied: list[NotApplied] = Field(default_factory=list)

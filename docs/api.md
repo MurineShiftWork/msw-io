@@ -178,3 +178,25 @@ file models (`model` + `schema_version`). The config and session models build on
     options:
       members: true
       show_source: false
+
+## Run results and outputs
+
+::: murineshiftwork.session_model.result
+    options:
+      members: [RunResult, RunMessage, state_conflict_warnings]
+      show_source: false
+
+::: murineshiftwork.output.connector
+    options:
+      members: [OutputConnector]
+      show_source: false
+
+::: murineshiftwork.output.files
+    options:
+      members: [FilesConnector]
+      show_source: false
+
+::: murineshiftwork.output.state_apply
+    options:
+      members: [apply_subject_state, AppliedState]
+      show_source: false
