@@ -1,10 +1,16 @@
 # Manifest writers: public so out-of-suite ingest tools can create
 # current-format manifests (e.g. for transformed legacy data).
 from murineshiftwork.namespace.manifest import (
+    end_observation_in_session as end_observation_in_session,
+)
+from murineshiftwork.namespace.manifest import (
     init_acquisition_manifest as init_acquisition_manifest,
 )
 from murineshiftwork.namespace.manifest import (
     init_session_manifest as init_session_manifest,
+)
+from murineshiftwork.namespace.manifest import (
+    observe_acquisition_in_session as observe_acquisition_in_session,
 )
 from murineshiftwork.namespace.manifest import (
     set_manifest_metadata as set_manifest_metadata,

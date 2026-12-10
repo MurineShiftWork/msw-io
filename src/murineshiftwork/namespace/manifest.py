@@ -208,6 +208,142 @@ def finalize_acquisition_in_session(
     _write_yaml(p, data)
 
 
+OBSERVED_STATUSES = ("recording", "stopped", "unknown")
+"""What an observer saw of a peer acquisition when its observation ended.
+
+- ``recording``: the peer was still recording this acquisition.
+- ``stopped``: the peer was reachable but no longer recording it.
+- ``unknown``: the peer could not be asked.
+
+An observation is not the acquisition's status: only the program that starts and
+stops the acquisition (its owner) sets ``status``.
+"""
+
+_OBSERVER_KEYS = frozenset({"role", "observations"})
+
+
+def observe_acquisition_in_session(
+    session_container: str | Path,
+    acquisition_basename: str,
+    observer: str,
+    host: str = "",
+    observed_from: str | None = None,
+    extra: dict[str, Any] | None = None,
+) -> None:
+    """Record that ``observer`` saw a peer acquisition it does not own.
+
+    Used when a run joins a recording that another program started, possibly on
+    another host that writes its own session manifest. The rig's manifest then
+    lists the recording too.
+
+    A new entry gets ``role: observer`` and no ``status``, ``started_at`` or
+    ``ended_at``: those belong to the owner, and stale-session recovery leaves an
+    entry without a status alone. If the owner's entry already exists (same
+    container on the same machine), the owner's keys are kept and ``extra`` only
+    fills keys the entry does not have.
+
+    Each call appends one item to the entry's ``observations``.
+
+    Args:
+        session_container: Session container holding session_manifest.yaml.
+        acquisition_basename: Basename of the observed acquisition.
+        observer: Basename of the observing acquisition.
+        host: Name of the machine the observer runs on.
+        observed_from: ISO time the observation started; defaults to now.
+        extra: Keys describing the peer (e.g. ``backend``, ``location``, ``host``,
+            ``path``). They cannot set the standard or observer keys.
+
+    Raises:
+        ValueError: If ``extra`` names a standard or observer key.
+    """
+    clash = sorted((_SESSION_ENTRY_KEYS | _OBSERVER_KEYS).intersection(extra or {}))
+    if clash:
+        raise ValueError(f"extra cannot set standard or observer keys: {clash}")
+    container = Path(session_container)
+    p = container / "session_manifest.yaml"
+    if not p.exists():
+        init_session_manifest(container, container.name)
+    data = _read_yaml(p)
+    acquisitions = data.setdefault("acquisitions", [])
+    entry = next(
+        (a for a in acquisitions if a.get("basename") == acquisition_basename), None
+    )
+    if entry is None:
+        entry = {
+            "basename": acquisition_basename,
+            "started_at": None,
+            "ended_at": None,
+            "status": None,
+            "role": "observer",
+        }
+        acquisitions.append(entry)
+    for k, v in (extra or {}).items():
+        entry.setdefault(k, v)
+    entry.setdefault("observations", []).append(
+        {
+            "by": observer,
+            "host": host,
+            "from": observed_from or _now_iso(),
+            "until": None,
+            "status": None,
+        }
+    )
+    _write_yaml(p, data)
+
+
+def end_observation_in_session(
+    session_container: str | Path,
+    acquisition_basename: str,
+    observer: str,
+    observed_status: str,
+    observed_until: str | None = None,
+) -> None:
+    """Close ``observer``'s open observation of a peer acquisition.
+
+    Sets ``until`` and the ``status`` the observer saw (one of
+    ``OBSERVED_STATUSES``) on the observer's last open observation. Does nothing
+    when the manifest, the entry or an open observation is missing.
+
+    Args:
+        session_container: Session container holding session_manifest.yaml.
+        acquisition_basename: Basename of the observed acquisition.
+        observer: Basename of the observing acquisition.
+        observed_status: What the observer saw at the end.
+        observed_until: ISO time the observation ended; defaults to now.
+
+    Raises:
+        ValueError: If ``observed_status`` is not in ``OBSERVED_STATUSES``.
+    """
+    if observed_status not in OBSERVED_STATUSES:
+        raise ValueError(
+            f"observed_status {observed_status!r} not in {OBSERVED_STATUSES}"
+        )
+    p = Path(session_container) / "session_manifest.yaml"
+    if not p.exists():
+        return
+    data = _read_yaml(p)
+    entry = next(
+        (
+            a
+            for a in data.get("acquisitions", [])
+            if a.get("basename") == acquisition_basename
+        ),
+        None,
+    )
+    if entry is None:
+        return
+    open_items = [
+        o
+        for o in entry.get("observations") or []
+        if o.get("by") == observer and o.get("until") is None
+    ]
+    if not open_items:
+        return
+    open_items[-1]["until"] = observed_until or _now_iso()
+    open_items[-1]["status"] = observed_status
+    _write_yaml(p, data)
+
+
 # ---------------------------------------------------------------------------
 # Acquisition manifest: lives in the acquisition dir; lists subprotocols.
 
