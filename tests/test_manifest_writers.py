@@ -13,10 +13,12 @@ import yaml
 from murineshiftwork.namespace.manifest import (
     append_acquisition_to_session,
     append_subprotocol,
+    end_observation_in_session,
     finalize_acquisition_in_session,
     finalize_subprotocol,
     init_acquisition_manifest,
     init_session_manifest,
+    observe_acquisition_in_session,
 )
 from murineshiftwork.readers import enumerate_acquisitions, validate_session_container
 
@@ -196,3 +198,109 @@ def test_unrepresentable_value_keeps_existing_manifest(tmp_path):
         append_acquisition_to_session(tmp_path, _BEHAV, extra={"cameras": object()})
     assert (tmp_path / "session_manifest.yaml").read_text() == before
     assert not (tmp_path / "session_manifest.yaml.tmp").exists()
+
+
+# --- observer entries ---
+
+_PEER = "s1__20260620_115900_000000__ephys"
+_PEER_KEYS = {"backend": "openephys", "location": "remote", "host": "oe-host:37497"}
+
+
+def test_observer_entry_has_no_owner_lifecycle(tmp_path):
+    (tmp_path / _BEHAV).mkdir()
+    init_session_manifest(tmp_path, "host")
+    append_acquisition_to_session(tmp_path, _BEHAV)
+    observe_acquisition_in_session(
+        tmp_path, _PEER, observer=_BEHAV, host="rig-1", extra=_PEER_KEYS
+    )
+
+    entry = _read(tmp_path / "session_manifest.yaml")["acquisitions"][1]
+    assert entry["basename"] == _PEER
+    assert entry["role"] == "observer"
+    assert entry["status"] is None
+    assert entry["started_at"] is None
+    assert entry["backend"] == "openephys"
+    [obs] = entry["observations"]
+    assert obs["by"] == _BEHAV
+    assert obs["host"] == "rig-1"
+    assert obs["from"]
+    assert obs["until"] is None
+
+    # the reader lists it as remote, with no status issue
+    report = validate_session_container(tmp_path, running_is_issue=True)
+    assert report.remote == [_PEER]
+    assert report.status_issues == [f"{_BEHAV}: status 'running'"]
+
+
+def test_end_observation_sets_until_and_status(tmp_path):
+    observe_acquisition_in_session(tmp_path, _PEER, observer=_BEHAV)
+    end_observation_in_session(
+        tmp_path, _PEER, observer=_BEHAV, observed_status="recording"
+    )
+
+    [obs] = _read(tmp_path / "session_manifest.yaml")["acquisitions"][0]["observations"]
+    assert obs["status"] == "recording"
+    assert obs["until"]
+
+
+def test_observation_keeps_owner_entry(tmp_path):
+    init_session_manifest(tmp_path, "host")
+    append_acquisition_to_session(
+        tmp_path, _PEER, extra={**_PEER_KEYS, "path": "/data/owner"}
+    )
+    observe_acquisition_in_session(
+        tmp_path, _PEER, observer=_BEHAV, extra={**_PEER_KEYS, "path": "/x"}
+    )
+
+    [entry] = _read(tmp_path / "session_manifest.yaml")["acquisitions"]
+    assert entry["status"] == "running"  # the owner's
+    assert entry["path"] == "/data/owner"
+    assert "role" not in entry
+    assert len(entry["observations"]) == 1
+
+
+def test_several_observers_each_close_their_own(tmp_path):
+    other = "s1__20260620_121000_000000__sequence__v1"
+    observe_acquisition_in_session(tmp_path, _PEER, observer=_BEHAV)
+    end_observation_in_session(
+        tmp_path, _PEER, observer=_BEHAV, observed_status="recording"
+    )
+    observe_acquisition_in_session(tmp_path, _PEER, observer=other)
+    end_observation_in_session(
+        tmp_path, _PEER, observer=other, observed_status="stopped"
+    )
+
+    obs = _read(tmp_path / "session_manifest.yaml")["acquisitions"][0]["observations"]
+    assert [(o["by"], o["status"]) for o in obs] == [
+        (_BEHAV, "recording"),
+        (other, "stopped"),
+    ]
+
+
+def test_end_observation_without_open_observation_is_noop(tmp_path):
+    end_observation_in_session(
+        tmp_path, _PEER, observer=_BEHAV, observed_status="stopped"
+    )
+    assert not (tmp_path / "session_manifest.yaml").exists()
+    observe_acquisition_in_session(tmp_path, _PEER, observer=_BEHAV)
+    end_observation_in_session(
+        tmp_path, _PEER, observer="nobody", observed_status="stopped"
+    )
+    [obs] = _read(tmp_path / "session_manifest.yaml")["acquisitions"][0]["observations"]
+    assert obs["until"] is None
+
+
+def test_observer_rejects_bad_keys_and_status(tmp_path):
+    with pytest.raises(ValueError, match="status"):
+        observe_acquisition_in_session(
+            tmp_path, _PEER, observer=_BEHAV, extra={"status": "complete"}
+        )
+    with pytest.raises(ValueError, match="role"):
+        observe_acquisition_in_session(
+            tmp_path, _PEER, observer=_BEHAV, extra={"role": "owner"}
+        )
+    observe_acquisition_in_session(tmp_path, _PEER, observer=_BEHAV)
+    with pytest.raises(ValueError, match="observed_status"):
+        end_observation_in_session(
+            tmp_path, _PEER, observer=_BEHAV, observed_status="RECORD"
+        )
