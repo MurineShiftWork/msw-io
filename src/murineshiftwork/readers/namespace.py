@@ -1,6 +1,10 @@
 import logging
 from pathlib import Path
 
+from murineshiftwork.namespace.manifest_merge import (
+    is_session_manifest_name,
+    read_session_manifest_data,
+)
 from murineshiftwork.namespace.msw_files import is_msw_file
 
 # ---------------------------------------------------------------------------
@@ -11,7 +15,9 @@ ARTIFACT_FORMAT_SEPARATE_JSON = "separate_json"
 ARTIFACT_FORMAT_SESSION_YAML = "session_yaml"
 ARTIFACT_FORMAT_MANIFEST = "manifest"
 
-_MANIFEST_NAMES = ("session_manifest.yaml", "acquisition_manifest.yaml")
+
+def _is_manifest_name(name: str) -> bool:
+    return name == "acquisition_manifest.yaml" or is_session_manifest_name(name)
 
 
 # ---------------------------------------------------------------------------
@@ -102,7 +108,7 @@ def detect_artifact_format(session_dir: Path) -> str:
     # out-of-suite tool marks transformed legacy data (manifest + .msw.df.jsonl).
     # Checked before separate-json/legacy so such a dataset is never misrouted
     # to the legacy reader.
-    if any(m in names for m in _MANIFEST_NAMES):
+    if any(_is_manifest_name(n) for n in names):
         return ARTIFACT_FORMAT_MANIFEST
 
     # Separate json settings + trial data.
@@ -135,17 +141,21 @@ def _read_namespace_version_from_metadata(session_dir: Path) -> str | None:
         ver = (payload.get("process") or {}).get("namespace_version")
         if ver:
             return str(ver)
-    for manifest_name in ("acquisition_manifest.yaml", "session_manifest.yaml"):
-        p = session_dir / manifest_name
-        if p.exists():
-            try:
-                data = yaml.safe_load(p.read_text()) or {}
-            except Exception:
-                continue
-            ver = data.get("msw_namespace_version")
-            if ver:
-                return str(ver)
-    return None
+    p = session_dir / "acquisition_manifest.yaml"
+    if p.exists():
+        try:
+            ver = (yaml.safe_load(p.read_text()) or {}).get("msw_namespace_version")
+        except Exception:
+            ver = None
+        if ver:
+            return str(ver)
+    try:
+        ver = (read_session_manifest_data(session_dir) or {}).get(
+            "msw_namespace_version"
+        )
+    except Exception:
+        ver = None
+    return str(ver) if ver else None
 
 
 def identify_namespace_version(session_dir: Path) -> dict:

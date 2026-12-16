@@ -5,9 +5,10 @@ Each PATH is resolved to the sessions it holds:
 - a directory holding MSW files directly (or an ``acquisition_manifest.yaml``)
   is one acquisition: checked with :func:`~.validate.validate_session` and
   :func:`~.namespace.validate_session_namespace`;
-- a directory holding a ``session_manifest.yaml`` is a session container:
-  checked with :func:`~.container.validate_session_container`, plus the two
-  acquisition checks for each behavioural acquisition in it;
+- a directory holding a ``session_manifest.yaml`` (or several session manifest
+  files, one per host) is a session container: checked with
+  :func:`~.container.validate_session_container`, plus the two acquisition
+  checks for each behavioural acquisition in it;
 - any other directory is searched recursively for the above.
 
 Exit status: 0 when every session is valid, 1 when any has an issue, 2 when a
@@ -22,6 +23,7 @@ import sys
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+from murineshiftwork.namespace.manifest_merge import session_manifest_files
 from murineshiftwork.readers.container import (
     _has_recognized_files,
     validate_session_container,
@@ -43,6 +45,7 @@ class SessionCheck:
     path: str
     kind: str  # "container" or "acquisition"
     issues: list[str] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
 
     @property
     def valid(self) -> bool:
@@ -53,7 +56,7 @@ def find_sessions(path: Path) -> list[tuple[str, Path]]:
     """Return ``(kind, dir)`` for every session container/acquisition under ``path``."""
     if _has_recognized_files(path) or (path / "acquisition_manifest.yaml").exists():
         return [("acquisition", path)]
-    if (path / "session_manifest.yaml").exists():
+    if session_manifest_files(path):
         return [("container", path)]
     found: list[tuple[str, Path]] = []
     for child in sorted(path.iterdir()):
@@ -70,9 +73,16 @@ def _acquisition_issues(acq_dir: Path) -> list[str]:
     return issues
 
 
-def _container_issues(container: Path, running_is_issue: bool) -> list[str]:
+def _container_issues(
+    container: Path, running_is_issue: bool, notes: list[str] | None = None
+) -> list[str]:
     report = validate_session_container(container, running_is_issue=running_is_issue)
-    issues = [
+    if notes is not None:
+        if len(report.manifest_files) > 1:
+            notes.append(f"merged {', '.join(report.manifest_files)}")
+        notes.extend(report.manifest_notes)
+    issues = [f"manifest: {msg}" for msg in report.manifest_conflicts]
+    issues += [
         f"{b}: on disk but not in session_manifest.yaml"
         for b in report.on_disk_not_in_manifest
     ]
@@ -101,7 +111,7 @@ def check_session(
     check = SessionCheck(path=str(path), kind=kind)
     try:
         if kind == "container":
-            check.issues = _container_issues(path, running_is_issue)
+            check.issues = _container_issues(path, running_is_issue, check.notes)
         else:
             check.issues = _acquisition_issues(path)
     except Exception as exc:  # noqa: BLE001 - unreadable data is a validation finding
@@ -150,6 +160,8 @@ def execute(args: argparse.Namespace) -> int:
                 print(f"FAIL  {c.path} ({n} issue{'' if n == 1 else 's'})")
                 for msg in c.issues:
                     print(f"      - {msg}")
+            for msg in c.notes:
+                print(f"      note: {msg}")
     return 0 if valid else 1
 
 

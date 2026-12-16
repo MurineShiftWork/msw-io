@@ -76,6 +76,14 @@ cameras failed, the rest recorded) is a normal end; `aborted`, `interrupted`,
 only with `--running-is-issue` (a live session is running). The vocabulary is
 `murineshiftwork.namespace.manifest.ACQUISITION_STATUSES`.
 
+A session recorded on several hosts can arrive with several session manifest files
+in one container (`session_manifest.<id>.yaml`, or a copy tool's
+`session_manifest (2).yaml`). Readers and `msw data validate` read them as one,
+with `read_session_manifest`: acquisitions are joined by basename, an entry's
+status comes from the host that owns the acquisition, and entries the files
+disagree on are reported as `manifest:` issues. An acquisition only observed by a
+joining run (its owner's manifest is missing) has status `unknown`.
+
 ## Generating session paths
 
 Use `generate_session_paths` at the start of each acquisition to get the
