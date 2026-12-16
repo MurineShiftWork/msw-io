@@ -12,6 +12,7 @@ from pathlib import Path
 import pandas as pd
 import yaml
 
+from murineshiftwork.namespace.manifest_merge import read_session_manifest_data
 from murineshiftwork.readers.files import read_json, read_settings_py, read_trial_df
 from murineshiftwork.readers.namespace import (
     ARTIFACT_FORMAT_LEGACY,
@@ -104,12 +105,13 @@ def _read_metadata(session_dir: Path) -> dict | None:
     on native sessions, in which case this returns None.
     """
     meta: dict = {}
-    for mname in ("session_manifest.yaml", "acquisition_manifest.yaml"):
-        p = session_dir / mname
-        if p.exists():
-            m = yaml.safe_load(p.read_text()) or {}
-            if isinstance(m.get("metadata"), dict):
-                meta.update(m["metadata"])
+    manifests = [read_session_manifest_data(session_dir)]
+    p = session_dir / "acquisition_manifest.yaml"
+    if p.exists():
+        manifests.append(yaml.safe_load(p.read_text()) or {})
+    for m in manifests:
+        if m and isinstance(m.get("metadata"), dict):
+            meta.update(m["metadata"])
     for f in session_dir.glob("*.msw.session.yaml"):
         payload = yaml.load(f.read_text(), Loader=_PermissiveLoader) or {}
         if isinstance(payload.get("metadata"), dict):
@@ -153,10 +155,11 @@ def _read_session_yaml(session_dir: Path, fmt: dict) -> dict:
     # Subprotocols live in the acquisition dir's acquisition_manifest.yaml
     # (v4.2+). Pre-swap sessions held them in session_manifest.yaml; fall back.
     manifest_path = session_dir / "acquisition_manifest.yaml"
-    if not manifest_path.exists():
-        manifest_path = session_dir / "session_manifest.yaml"
     if manifest_path.exists():
         manifest = yaml.safe_load(manifest_path.read_text()) or {}
+    else:
+        manifest = read_session_manifest_data(session_dir)
+    if manifest:
         subprotocols = manifest.get("subprotocols", [])
         if subprotocols:
             sp_dfs = []

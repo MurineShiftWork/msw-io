@@ -18,6 +18,15 @@ from murineshiftwork.namespace.manifest import (
 from murineshiftwork.namespace.manifest import (
     write_acquisition_manifest_for_ingest as write_acquisition_manifest_for_ingest,
 )
+from murineshiftwork.namespace.manifest_merge import (
+    MergedSessionManifest as MergedSessionManifest,
+)
+from murineshiftwork.namespace.manifest_merge import (
+    read_session_manifest as read_session_manifest,
+)
+from murineshiftwork.namespace.manifest_merge import (
+    session_manifest_files as session_manifest_files,
+)
 from murineshiftwork.namespace.msw_files import is_msw_file as is_msw_file
 from murineshiftwork.namespace.msw_files import msw_artifact as msw_artifact
 from murineshiftwork.namespace.msw_files import msw_file as msw_file

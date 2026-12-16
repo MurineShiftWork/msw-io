@@ -29,6 +29,10 @@ from murineshiftwork.namespace.manifest import (
     ACQUISITION_STATUSES,
     ACQUISITION_STATUSES_ENDED_OK,
 )
+from murineshiftwork.namespace.manifest_merge import (
+    UNKNOWN_STATUS,
+    read_session_manifest,
+)
 from murineshiftwork.namespace.paths import parse_acquisition_basename
 from murineshiftwork.readers.camera import (
     _BACKENDS,
@@ -37,8 +41,6 @@ from murineshiftwork.readers.camera import (
 from murineshiftwork.readers.namespace import test_is_recognized_msw_file
 
 log = logging.getLogger(__name__)
-
-_MANIFEST_NAMES = ("session_manifest.yaml", "acquisition_manifest.yaml")
 
 
 @dataclass
@@ -61,6 +63,8 @@ class AcquisitionInfo:
             e.g. a camera backend package is not installed).
         remote: The manifest entry has ``location: remote`` (recorded on another
             host, e.g. an Open Ephys recording); it has no local directory.
+        observed_only: Only observer entries list it: the manifest of the host
+            that owns it is not in the container. Its status is ``unknown``.
     """
 
     basename: str
@@ -72,6 +76,7 @@ class AcquisitionInfo:
     status: str | None = None
     is_complete: bool | None = None
     remote: bool = False
+    observed_only: bool = False
 
 
 @dataclass
@@ -84,6 +89,9 @@ class SessionContainerReport:
     in_manifest_not_on_disk: list[str] = field(default_factory=list)
     status_issues: list[str] = field(default_factory=list)
     remote: list[str] = field(default_factory=list)
+    manifest_files: list[str] = field(default_factory=list)
+    manifest_conflicts: list[str] = field(default_factory=list)
+    manifest_notes: list[str] = field(default_factory=list)
 
     @property
     def is_consistent(self) -> bool:
@@ -127,20 +135,26 @@ def _acq_type_of(basename: str) -> str:
 
 
 def _manifest_index(container: Path) -> dict[str, dict]:
-    """basename -> manifest entry, from the first manifest found (or empty)."""
-    for name in _MANIFEST_NAMES:
-        p = container / name
+    """basename -> manifest entry, from the merged session manifest files.
+
+    Falls back to ``acquisition_manifest.yaml`` (legacy flat layout, where the
+    acquisition dir held the list), else empty.
+    """
+    merged = read_session_manifest(container)
+    if merged is not None:
+        entries = merged.acquisitions
+    else:
+        p = container / "acquisition_manifest.yaml"
         if not p.exists():
-            continue
+            return {}
         data = yaml.safe_load(p.read_text()) or {}
         entries = data.get("acquisitions") or data.get("sessions") or []
-        out: dict[str, dict] = {}
-        for e in entries:
-            bn = e.get("basename") or e.get("session_dir")
-            if bn:
-                out[bn] = e
-        return out
-    return {}
+    out: dict[str, dict] = {}
+    for e in entries:
+        bn = e.get("basename") or e.get("session_dir")
+        if bn:
+            out[bn] = e
+    return out
 
 
 def _disk_acquisition_dirs(container: Path) -> dict[str, Path]:
@@ -186,6 +200,7 @@ def enumerate_acquisitions(container: str | Path) -> list[AcquisitionInfo]:
                 in_manifest=basename in manifest,
                 status=entry.get("status"),
                 remote=entry.get("location") == "remote",
+                observed_only=bool(entry.get("observed_only")),
             )
         )
     return infos
@@ -213,6 +228,10 @@ def _status_issue(info: AcquisitionInfo, running_is_issue: bool) -> str | None:
     status = info.status
     if status is None or status in ACQUISITION_STATUSES_ENDED_OK:
         return None
+    if status == UNKNOWN_STATUS and info.observed_only:
+        if info.remote:
+            return None
+        return f"{info.basename}: observed only, its owner's manifest is missing"
     if status == "running":
         return f"{info.basename}: status 'running'" if running_is_issue else None
     if status in ACQUISITION_STATUSES:
@@ -233,6 +252,9 @@ def validate_session_container(
     ``status_issues``; ``running`` only when ``running_is_issue`` is set, since a
     live session is legitimately running. Entries with ``location: remote`` live
     on another host: they go to ``remote``, not ``in_manifest_not_on_disk``.
+    Several session manifest files (one per host, gathered into one folder) are
+    read as one (:mod:`murineshiftwork.namespace.manifest_merge`); what they
+    disagree on goes to ``manifest_conflicts``.
 
     Args:
         container: The session container directory.
@@ -245,6 +267,7 @@ def validate_session_container(
     infos = enumerate_acquisitions(container)
     for info in infos:
         info.is_complete = _completeness(container, info)
+    merged = read_session_manifest(container)
     return SessionContainerReport(
         container=container,
         acquisitions=infos,
@@ -260,4 +283,7 @@ def validate_session_container(
         status_issues=[
             msg for i in infos if (msg := _status_issue(i, running_is_issue))
         ],
+        manifest_files=[p.name for p in merged.sources] if merged else [],
+        manifest_conflicts=(merged.conflicts + merged.unreadable) if merged else [],
+        manifest_notes=merged.notes if merged else [],
     )

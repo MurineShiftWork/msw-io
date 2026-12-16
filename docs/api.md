@@ -40,6 +40,10 @@
 
 ::: murineshiftwork.namespace.manifest.ACQUISITION_STATUSES
 
+::: murineshiftwork.namespace.manifest_merge.read_session_manifest
+    options:
+      show_source: false
+
 ### Low-level reader
 
 ::: murineshiftwork.readers.session.read_session_data
