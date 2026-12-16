@@ -664,6 +664,13 @@ cameras failed, the rest recorded) is a normal end; <code>aborted</code>, <code>
 <code>failed</code> (no camera recorded) and unknown values are issues, and <code>running</code> is one
 only with <code>--running-is-issue</code> (a live session is running). The vocabulary is
 <code>murineshiftwork.namespace.manifest.ACQUISITION_STATUSES</code>.</p>
+<p>A session recorded on several hosts can arrive with several session manifest files
+in one container (<code>session_manifest.&lt;id&gt;.yaml</code>, or a copy tool's
+<code>session_manifest (2).yaml</code>). Readers and <code>msw data validate</code> read them as one,
+with <code>read_session_manifest</code>: acquisitions are joined by basename, an entry's
+status comes from the host that owns the acquisition, and entries the files
+disagree on are reported as <code>manifest:</code> issues. An acquisition only observed by a
+joining run (its owner's manifest is missing) has status <code>unknown</code>.</p>
 <h2 id="generating-session-paths">Generating session paths<a class="headerlink" href="#generating-session-paths" title="Permanent link">&para;</a></h2>
 <p>Use <code>generate_session_paths</code> at the start of each acquisition to get the
 canonical directory structure for saving data:</p>
