@@ -1,0 +1,8 @@
+---
+schema_version: 3
+procedures:
+  flush:
+    requires: [bpod, box]
+    settings: {open_s: 300.0, cycles: 1, pause_s: 1.0}
+    presets:
+      wash: {open_s: 2.0, cycles: 120, pause_s: 0.5}

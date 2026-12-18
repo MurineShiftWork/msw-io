@@ -23,6 +23,7 @@ dependencies = [
     "pandas",
     "pydantic>=2.0",
     "pyyaml",
+    "rfc8785>=0.1.4",
 ]
 
 [project.scripts]
