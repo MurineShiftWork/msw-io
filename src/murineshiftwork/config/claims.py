@@ -206,3 +206,27 @@ def _check(
     except Exception as exc:  # noqa: BLE001 - a claimant's model may raise anything
         return [ClaimFinding("error", where, f"{claim.claimant}: {exc}")]
     return []
+
+
+def used_claims(
+    claims: ClaimSet, machine: Mapping[str, Any], settings: Mapping[str, Any]
+) -> list[SectionClaim]:
+    """The plugin claims on sections a run holds: its devices' groups, the
+    machine's services, and its hook and task blocks."""
+    found: list[SectionClaim] = []
+    for keys, _ in entity_sections(machine):
+        found += claims.find(machine, keys)
+    doc = {"settings": settings}
+    for section in ("hooks", "tasks"):
+        for name in settings.get(section) or {}:
+            found += claims.find(doc, ("settings", section, name))
+    out: list[SectionClaim] = []
+    for claim in found:
+        if claim.owner != CORE_OWNER and all(claim is not c for c in out):
+            out.append(claim)
+    return out
+
+
+def run_claims_sha256(used: list[SectionClaim]) -> str:
+    """Hash of the claims a run was validated with: core's and the ones it used."""
+    return ClaimSet.build([*core_claims(), *used]).claims_sha256()

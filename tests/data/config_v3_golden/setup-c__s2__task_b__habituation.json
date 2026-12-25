@@ -1,6 +1,6 @@
 {
   "model": "msw.resolved_run",
-  "schema_version": "1.1",
+  "schema_version": "1.2",
   "features": [],
   "config_schema_version": 3,
   "kind": "session",
@@ -390,6 +390,13 @@
       "line": null,
       "file": null
     },
+    "/claims_sha256": {
+      "level": null,
+      "origin": null,
+      "key": null,
+      "line": null,
+      "file": null
+    },
     "/config_schema_version": {
       "level": null,
       "origin": null,
@@ -747,6 +754,13 @@
       "line": null,
       "file": null
     },
+    "/packages/msw-rce": {
+      "level": null,
+      "origin": null,
+      "key": null,
+      "line": null,
+      "file": null
+    },
     "/packages/task-package": {
       "level": null,
       "origin": null,
@@ -1079,8 +1093,10 @@
   },
   "packages": {
     "msw-io": "0.0.0",
+    "msw-rce": "0.0.0",
     "task-package": "1.0.0"
   },
   "defaults_sha256": "f4c85011b134cee4f0196d67c77dc3e8e7fcf2ccf97320ff18900b46620cce21",
-  "payload_sha256": "ed2622fcc399b9f817ef8552d957a41664e0a86d07020eb0e4e160467be34793"
+  "claims_sha256": "c666fd374fb92c09ec8d9b1b8dc387db08cf0838b67dd466a5d1867089bb0e7e",
+  "payload_sha256": "eba60b31a713c6721effd4b4d2a761b7ac15e06fbb1607f33c4f54124df75a83"
 }

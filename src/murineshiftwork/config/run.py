@@ -37,7 +37,8 @@ change; changing the meaning of one is a major change.
 **Hash.** ``payload_sha256`` is the sha256 of the RFC 8785 canonical JSON of the
 fields in :data:`HASH_SCOPE`: settings, the entities (``uses``, ``devices``,
 ``boxes``), the task with its version, the mode, the procedure and its preset, the
-checks, ``requires``, the package versions and the level-0 defaults hash. Everything that describes one resolution rather than
+checks, ``requires``, the package versions, the level-0 defaults hash and the
+claims hash. Everything that describes one resolution rather than
 what runs is outside it: ``run_id`` and the request placeholders, ``source``,
 ``resolved_by``, ``provenance``; so are the subject, its identity, state and
 ``state_revision``, the
@@ -91,7 +92,7 @@ LEVELS: tuple[Level, ...] = get_args(Level)
 RESOLVED_RUN_MODEL: Final = "msw.resolved_run"
 """The registry name of the payload model."""
 
-PAYLOAD_VERSION: Final = "1.1"
+PAYLOAD_VERSION: Final = "1.2"
 """The payload's ``schema_version`` this package writes (``major.minor``)."""
 
 KNOWN_FEATURES: Final[frozenset[str]] = frozenset()
@@ -109,6 +110,7 @@ HASH_SCOPE: Final = (
     "requires",
     "packages",
     "defaults_sha256",
+    "claims_sha256",
 )
 """Top-level payload fields covered by ``payload_sha256``."""
 
@@ -244,8 +246,12 @@ class ResolvedRun(_Wire):
             each appears in the payload as ``{"secret": name}``.
         provenance: JSON pointer of every other payload leaf to its
             :class:`Source`; outside the hash.
-        packages: distribution name to version of the packages used to resolve.
+        packages: distribution name to version of the packages used to resolve,
+            including every plugin whose claimed section the run holds.
         defaults_sha256: hash of the task package's level-0 defaults, if given.
+        claims_sha256: hash of the claims the run was validated with (core's and
+            the plugins' it used); the executing host compares it with its own,
+            like the defaults hash. Payload 1.2.
         payload_sha256: sha256 of the canonical JSON of :data:`HASH_SCOPE`.
     """
 
@@ -281,6 +287,7 @@ class ResolvedRun(_Wire):
     )
     packages: FrozenMap = Field(default_factory=FrozenDict)
     defaults_sha256: str | None = None
+    claims_sha256: str | None = None
     payload_sha256: str = ""
 
     @model_validator(mode="after")

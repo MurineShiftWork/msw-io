@@ -62,6 +62,8 @@ from murineshiftwork.config.claims import (
     claim_set,
     entity_sections,
     file_fields,
+    run_claims_sha256,
+    used_claims,
 )
 from murineshiftwork.config.errors import (
     ConfigError,
@@ -477,6 +479,8 @@ def resolve(
         | set(find_secrets(services).values())
     )
     packages = {MSW_IO_DIST: _installed_version(MSW_IO_DIST)}
+    used = used_claims(claims, {"devices": devices, "services": services}, settings)
+    packages.update({c.owner: c.version for c in used if c.owner and c.version})
     packages.update(package_versions or {})
 
     session: dict[str, Any] = {}
@@ -522,6 +526,7 @@ def resolve(
         secrets_required=tuple(secrets),
         packages=packages,
         defaults_sha256=defaults_hash,
+        claims_sha256=run_claims_sha256(used),
         **session,
     ).with_hash()
 
