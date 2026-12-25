@@ -57,6 +57,7 @@ from murineshiftwork.config.merge import (
 )
 from murineshiftwork.config.models import SCHEMA_VERSION, SECTIONS, ConfigDocument
 from murineshiftwork.config.run import RunSource
+from murineshiftwork.config.settings import level_problem_keys
 from murineshiftwork.config.strict_yaml import load_yaml_lines
 
 FRAGMENT_SUFFIXES = (".yaml", ".yml")
@@ -188,6 +189,17 @@ def merge_fragments(
         deep_merge(
             raw, data, sources, label, inherit="drop", history=history, events=events
         )
+    misplaced = level_issues(raw, sources, lines)
+    if misplaced:
+        raise ConfigValidationError(
+            "\n".join(
+                [f"config does not validate ({len(misplaced)} errors):"]
+                + [
+                    f"  {message} (in {file or '?'}{f':{line}' if line else ''})"
+                    for _, message, file, line in misplaced
+                ]
+            )
+        )
     try:
         document = ConfigDocument.model_validate(raw)
     except ValidationError as exc:
@@ -245,6 +257,57 @@ def _describe(exc: ValidationError, sources: Mapping[KeyPath, str]) -> str:
         where = ".".join(str(p) for p in error["loc"])
         lines.append(f"  {where}: {error['msg']} (in {', '.join(files) or '?'})")
     return "\n".join(lines)
+
+
+def locate(
+    sources: Mapping[KeyPath, str], line_of: Any, path: KeyPath
+) -> tuple[str | None, int | None]:
+    """The one file that wrote ``path`` (or everything below it) and its line."""
+    for n in range(len(path), 0, -1):
+        file = sources.get(path[:n])
+        if file is None:
+            under = sorted({f for k, f in sources.items() if k[:n] == path[:n]})
+            file = under[0] if len(under) == 1 else None
+        if file is not None:
+            return file, line_of(file, path[:n])
+    return None, None
+
+
+def level_issues(
+    raw: Mapping[str, Any],
+    sources: Mapping[KeyPath, str],
+    lines: Mapping[str, Mapping[KeyPath, int]] | None,
+) -> list[tuple[KeyPath, str, str | None, int | None]]:
+    """Keys set at a level that may not set them, with the file and line of each.
+
+    Checked on the merged data before the document is validated, so the problems
+    are found, and located, even when other parts of the document do not validate.
+    """
+    blocks: list[tuple[KeyPath, Any, str]] = []
+    for section, level in (
+        ("machines", "machine"),
+        ("setups", "setup"),
+        ("tasks", "task"),
+        ("subjects", "subject"),
+    ):
+        for name, entity in (raw.get(section) or {}).items():
+            if not isinstance(entity, Mapping):
+                continue
+            blocks.append(((section, name, "settings"), entity.get("settings"), level))
+            if section == "tasks":
+                for mode, block in (entity.get("modes") or {}).items():
+                    blocks.append(((section, name, "modes", mode), block, "mode"))
+    out = []
+    for at, settings, level in blocks:
+        if not isinstance(settings, Mapping):
+            continue
+        for key, message in level_problem_keys(settings, level):
+            path = (*at, *key)
+            file, line = locate(
+                sources, lambda f, k: ((lines or {}).get(f) or {}).get(k), path
+            )
+            out.append((path, f"{'.'.join(at[:2])}: {message}", file, line))
+    return out
 
 
 def tree_files(root: Path) -> list[Path]:

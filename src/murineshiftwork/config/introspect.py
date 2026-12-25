@@ -41,6 +41,8 @@ from murineshiftwork.config.errors import (
 from murineshiftwork.config.loader import (
     LoadedConfig,
     check_fragment,
+    level_issues,
+    locate,
     merge_fragments,
     source_label,
     tree_files,
@@ -56,9 +58,9 @@ from murineshiftwork.config.request import RunRequest
 from murineshiftwork.config.resolve import resolve
 from murineshiftwork.config.run import RunSource
 from murineshiftwork.config.settings import (
+    HOOK_ENABLED_LEVELS,
     SettingsEnvelope,
     allowed_levels,
-    level_problem_keys,
 )
 from murineshiftwork.config.strict_yaml import load_yaml_lines
 
@@ -208,9 +210,12 @@ def _document_issues(
         return issues
 
     def located(path: KeyPath) -> tuple[str | None, int | None]:
-        return _locate(sources, lambda f, k: (lines.get(f) or {}).get(k), path)
+        return locate(sources, lambda f, k: (lines.get(f) or {}).get(k), path)
 
-    issues += _level_issues(raw, located)
+    issues += [
+        Issue("error", "level-not-allowed", to_pointer(path), message, file, line)
+        for path, message, file, line in level_issues(raw, sources, lines)
+    ]
     try:
         ConfigDocument.model_validate(raw)
     except ValidationError as exc:
@@ -227,38 +232,6 @@ def _document_issues(
     return issues
 
 
-def _level_issues(raw: Mapping[str, Any], located: Any) -> list[Issue]:
-    """Keys set at a level that may not set them, from the merged data, so they
-    are found even when other parts of the document do not validate."""
-    blocks: list[tuple[KeyPath, Any, str]] = []
-    for section, level in (
-        ("machines", "machine"),
-        ("setups", "setup"),
-        ("tasks", "task"),
-        ("subjects", "subject"),
-    ):
-        for name, entity in (raw.get(section) or {}).items():
-            if not isinstance(entity, Mapping):
-                continue
-            blocks.append(((section, name, "settings"), entity.get("settings"), level))
-            if section == "tasks":
-                for mode, block in (entity.get("modes") or {}).items():
-                    blocks.append(((section, name, "modes", mode), block, "mode"))
-    out = []
-    for at, settings, level in blocks:
-        if not isinstance(settings, Mapping):
-            continue
-        for key, message in level_problem_keys(settings, level):
-            path = (*at, *key)
-            file, line = located(path)
-            out.append(
-                Issue(
-                    "error", "level-not-allowed", to_pointer(path), message, file, line
-                )
-            )
-    return out
-
-
 def _validation_issues(
     path: KeyPath, error: Mapping[str, Any], located: Any
 ) -> list[Issue]:
@@ -268,20 +241,6 @@ def _validation_issues(
     return [Issue("error", code, to_pointer(path), message, file, line)]
 
 
-def _locate(
-    sources: Mapping[KeyPath, str], line_of: Any, path: KeyPath
-) -> tuple[str | None, int | None]:
-    """The one file that wrote ``path`` (or everything below it) and its line."""
-    for n in range(len(path), 0, -1):
-        file = sources.get(path[:n])
-        if file is None:
-            under = sorted({f for k, f in sources.items() if k[:n] == path[:n]})
-            file = under[0] if len(under) == 1 else None
-        if file is not None:
-            return file, line_of(file, path[:n])
-    return None, None
-
-
 def _from_finding(
     finding: ClaimFinding,
     config: LoadedConfig | None,
@@ -289,7 +248,7 @@ def _from_finding(
     line: int | None = None,
 ) -> Issue:
     if config is not None and file is None and finding.where.startswith("machines."):
-        file, line = _locate(
+        file, line = locate(
             config.sources, config.line, tuple(finding.where.split("."))
         )
     pointer = (
@@ -448,7 +407,10 @@ def spec_for(pointer: str, catalogue: Iterable[KeySpec]) -> KeySpec | None:
 def _settings_rows() -> Iterator[KeySpec]:
     for pointer, spec in _walk(SettingsEnvelope.model_json_schema(), "/settings"):
         path = tuple(p for p in pointer.split("/")[2:])
-        levels = tuple(sorted(allowed_levels(path)))
+        allowed = set(allowed_levels(path))
+        if path[0] == "hooks" and path[-1] == "enabled":
+            allowed |= HOOK_ENABLED_LEVELS  # a subject or run may switch a hook
+        levels = tuple(sorted(allowed))
         yield _row(pointer, spec, levels, CORE_OWNER)
 
 
