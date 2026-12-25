@@ -99,11 +99,16 @@ class ClaimFinding:
         severity: ``error`` refuses the config; ``warning`` is reported only.
         where: dotted path of the section in the document.
         message: what is wrong, naming the claimant where there is one.
+        code: ``claim-conflict``, ``claim-invalid``, ``unclaimed`` or
+            ``entry-point``.
+        claimant: the claim's ``owner version (entry point)``, if one applies.
     """
 
     severity: Literal["error", "warning"]
     where: str
     message: str
+    code: str = ""
+    claimant: str | None = None
 
     def __str__(self) -> str:
         return f"{self.where}: {self.message}"
@@ -130,7 +135,10 @@ def check_document(document: Mapping[str, Any], claims: ClaimSet) -> list[ClaimF
     """
     findings = [
         ClaimFinding(
-            "warning", f"entry point {p.name}", f"{p.entry_point}: {p.message}"
+            "warning",
+            f"entry point {p.name}",
+            f"{p.entry_point}: {p.message}",
+            "entry-point",
         )
         for p in claims.problems
     ]
@@ -184,7 +192,9 @@ def _check(
 ) -> list[ClaimFinding]:
     conflicts = claims.conflicts_at(doc, keys)
     if conflicts:
-        return [ClaimFinding("error", where, c.message) for c in conflicts]
+        return [
+            ClaimFinding("error", where, c.message, "claim-conflict") for c in conflicts
+        ]
     found = claims.find(doc, keys)
     if not found:
         return [
@@ -192,6 +202,7 @@ def _check(
                 "warning",
                 where,
                 "no installed package claims this section; it is not validated",
+                "unclaimed",
             )
         ]
     claim = found[0]
@@ -202,10 +213,12 @@ def _check(
             f"{'.'.join(map(str, e['loc'])) or '(section)'}: {e['msg']}"
             for e in exc.errors()
         )
-        return [ClaimFinding("error", where, f"{claim.claimant}: {detail}")]
+        message = f"{claim.claimant}: {detail}"
     except Exception as exc:  # noqa: BLE001 - a claimant's model may raise anything
-        return [ClaimFinding("error", where, f"{claim.claimant}: {exc}")]
-    return []
+        message = f"{claim.claimant}: {exc}"
+    else:
+        return []
+    return [ClaimFinding("error", where, message, "claim-invalid", claim.claimant)]
 
 
 def used_claims(
