@@ -258,6 +258,8 @@
   "state": {},
   "state_revision": "c69a77cccb6699e6265e3d74409ad48bb3ac76bbbba1bdcce10fdad8bf8c36a1",
   "identity": {
+    "subject_id": "prj002",
+    "ear_tag": "EAR-0002",
     "registered": "2026-11-02",
     "project": "proj-b",
     "experiment": "exp-b",
@@ -612,6 +614,13 @@
       "line": 6,
       "file": "subjects/prj002_m0002.yaml"
     },
+    "/identity/ear_tag": {
+      "level": "subject",
+      "origin": "subjects/prj002_m0002.yaml",
+      "key": "/subjects/prj002_m0002/identity/ear_tag",
+      "line": 6,
+      "file": "subjects/prj002_m0002.yaml"
+    },
     "/identity/experiment": {
       "level": "subject",
       "origin": "subjects/prj002_m0002.yaml",
@@ -630,6 +639,13 @@
       "level": "subject",
       "origin": "subjects/prj002_m0002.yaml",
       "key": "/subjects/prj002_m0002/identity/registered",
+      "line": 6,
+      "file": "subjects/prj002_m0002.yaml"
+    },
+    "/identity/subject_id": {
+      "level": "subject",
+      "origin": "subjects/prj002_m0002.yaml",
+      "key": "/subjects/prj002_m0002/identity/subject_id",
       "line": 6,
       "file": "subjects/prj002_m0002.yaml"
     },
