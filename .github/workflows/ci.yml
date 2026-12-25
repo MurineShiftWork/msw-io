@@ -36,7 +36,7 @@ jobs:
   test:
     name: Test (Python ${{ matrix.python-version }} · ${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    if: github.event_name == 'pull_request'
+    if: (github.event_name == 'pull_request' || github.ref == 'refs/heads/ft/config-v3')
     strategy:
       fail-fast: false
       matrix:
