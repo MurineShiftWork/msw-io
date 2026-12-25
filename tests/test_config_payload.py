@@ -15,6 +15,7 @@ from config_v3_support import (
     S1,
     S2,
     TREE,
+    installed_rce_claim,  # noqa: F401 - autouse fixture
     one_fragment_config,
     request,
     resolution_of,

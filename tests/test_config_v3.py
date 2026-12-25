@@ -20,6 +20,7 @@ from config_v3_support import (
     S1,
     S2,
     TREE,
+    installed_rce_claim,  # noqa: F401 - autouse fixture
     request,
     resolution_of,
     run_of,
@@ -123,8 +124,7 @@ def test_loader_refuses_unknown_keys_and_names_the_file():
 def test_devices_keep_type_specific_fields(config):
     stage = config.document.machines["machine-b"].devices["stage-1"]
     assert stage.type == "stage_tower"
-    assert stage.model_extra is not None
-    assert stage.model_extra["axes"]["x"]["id"] == 11
+    assert stage.axes["x"].id == 11
 
 
 # --- resolver: the three example runs ------------------------------------------
@@ -199,13 +199,14 @@ def test_setup1_s2_task_b_habituation_with_override(config):
     assert mode_src.file == "tasks/task_b.yaml"
     assert prov[f"/settings/tasks/{PS}/n_max_trials"].file is None
     # Referenced camera config is inlined, with its hash and source.
-    cams = run.devices["cams-1"]
-    assert cams["config"]["file"] == "device_configs/cameras/setup-c.cameras.yaml"
-    assert set(cams["config"]["content"]["cameras"]) == {"face", "body"}
-    assert len(cams["config"]["content_sha256"]) == 64
-    src = prov["/devices/cams-1/config/content/cameras/face/fps"]
+    config = run.devices["cams-1"]["groups"][0]["settings"]["config"]
+    assert config["file"] == "device_configs/cameras/setup-c.cameras.yaml"
+    assert set(config["content"]["cameras"]) == {"face", "body"}
+    assert len(config["content_sha256"]) == 64
+    at = "/devices/cams-1/groups/0/settings/config"
+    src = prov[f"{at}/content/cameras/face/fps"]
     assert src.file == "device_configs/cameras/setup-c.cameras.yaml"
-    assert prov["/devices/cams-1/config/file"].file == ("machines/machine-b.yaml")
+    assert prov[f"{at}/file"].file == ("machines/machine-b.yaml")
     assert run.secrets_required == ("logagent_token",)
     assert set(run.devices) == {"bpod-1", "stage-1", "scale-1", "speaker-1", "cams-1"}
     check_golden("setup-c__s2__task_b__habituation", run)

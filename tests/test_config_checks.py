@@ -13,6 +13,7 @@ from config_v3_support import (
     S1,
     S2,
     TREE,
+    installed_rce_claim,  # noqa: F401 - autouse fixture
     request,
     resolution_of,
     run_of,
@@ -128,7 +129,7 @@ def test_unknown_device_type_is_refused():
         "schema_version": 3,
         "machines": {"m": {"devices": {"c": {"type": "camera", "config": "x.yaml"}}}},
     }
-    with pytest.raises(ConfigValidationError, match=r"devices\.c\.type"):
+    with pytest.raises(ConfigValidationError, match=r"devices\.c: Input tag 'camera'"):
         merge_fragments([("f", fragment)])
 
 
