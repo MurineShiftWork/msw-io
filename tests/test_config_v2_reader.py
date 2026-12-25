@@ -41,6 +41,10 @@ def test_the_merged_document_validates(reading):
     assert cal.substance == "water"
     assert doc.setups["setup-a"].settings["cameras"] == {"failure": "continue"}
     assert doc.procedures["flush"].presets["wash"]["cycles"] == 120
+    # v2 subject files carry no lab id; it is the key's first token
+    for key, subject in doc.subjects.items():
+        expected = None if key.startswith("_") else key.split("_")[0]
+        assert subject.identity.subject_id == expected
 
 
 def test_aliases_convert_units_and_shapes(reading):

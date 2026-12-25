@@ -354,7 +354,10 @@ def test_non_compliant_subject_key_is_refused(key):
 
 @pytest.mark.parametrize("key", ["abc001_m0001_001", "abc003_m0003", "_test_subject"])
 def test_compliant_and_test_subject_keys_load(key):
-    loaded = merge_fragments([("f", {"schema_version": 3, "subjects": {key: {}}})])
+    body = (
+        {} if key.startswith("_") else {"identity": {"subject_id": key.split("_")[0]}}
+    )
+    loaded = merge_fragments([("f", {"schema_version": 3, "subjects": {key: body}})])
     assert key in loaded.document.subjects
 
 
@@ -383,3 +386,40 @@ def test_secret_definitions_are_refused_in_the_config():
     }
     with pytest.raises(ConfigValidationError, match="secrets"):
         merge_fragments([("f", fragment)])
+
+
+# --- subject identity ---------------------------------------------------------------------
+
+
+def _subject(key, identity):
+    return [("f", {"schema_version": 3, "subjects": {key: {"identity": identity}}})]
+
+
+def test_identity_ids_load_and_reach_the_document():
+    identity = {"subject_id": "abc012", "ear_tag": "XYZ-2000345", "rfid": "900000678"}
+    loaded = merge_fragments(_subject("abc012_m2000345_678", identity))
+    got = loaded.document.subjects["abc012_m2000345_678"].identity
+    assert (got.subject_id, got.ear_tag, got.rfid) == (
+        "abc012",
+        "XYZ-2000345",
+        "900000678",
+    )
+
+
+@pytest.mark.parametrize(
+    ("identity", "match"),
+    [
+        ({}, "subject_id is required"),
+        ({"subject_id": "abc013"}, "does not match the key's 'abc012'"),
+        ({"subject_id": "abc012", "ear_tag": "XYZ-2000346"}, "animal number '2000345'"),
+        ({"subject_id": "abc012", "rfid": "900000679"}, "tag '678'"),
+    ],
+)
+def test_identity_must_agree_with_the_key(identity, match):
+    with pytest.raises(ConfigValidationError, match=match):
+        merge_fragments(_subject("abc012_m2000345_678", identity))
+
+
+def test_test_subjects_need_no_ids():
+    loaded = merge_fragments(_subject("_bench", {}))
+    assert loaded.document.subjects["_bench"].identity.subject_id is None

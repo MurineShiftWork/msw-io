@@ -32,6 +32,7 @@ timestamps carry no zone; the caller names the zone they were written in.
 
 from __future__ import annotations
 
+import contextlib
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -418,6 +419,12 @@ class _Reader:
         }
         if data.get("registered"):
             identity["registered"] = str(data["registered"])
+        if not name.startswith("_"):
+            # v2 subject files hold no lab id; the key's first token is it
+            from murineshiftwork.namespace.paths import parse_subject
+
+            with contextlib.suppress(ValueError):  # a bad key fails at validation
+                identity["subject_id"] = parse_subject(name)["subject_id"]
         settings: dict[str, Any] = {}
         for task, block in (data.get("task_overrides") or {}).items():
             tr = self._translate(rel, task, block)

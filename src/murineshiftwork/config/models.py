@@ -254,10 +254,21 @@ class Procedure(_Strict):
 
 
 class Identity(BaseModel):
-    """Who a subject is; fields beyond these are kept as given."""
+    """Who a subject is; fields beyond these are kept as given.
+
+    ``subject_id`` is the lab's id for the animal (``abc012``), the id a colony
+    registry matches on; ``ear_tag`` and ``rfid`` are its physical
+    tags, when known. The subject key (the namespace tag, ``abc012_m2000345_678``)
+    names folders; these name the animal. Every subject but a test subject
+    (key starting with ``_``) sets ``subject_id``, and all three must agree with
+    the key (:func:`check_identity`).
+    """
 
     model_config = ConfigDict(extra="allow")
 
+    subject_id: str | None = None
+    ear_tag: str | None = None
+    rfid: str | None = None
     registered: IsoTimestamp | None = None
     project: str | None = None
     experiment: str | None = None
@@ -316,6 +327,46 @@ def state_revision(state: Mapping[str, Any]) -> str:
     return sha256_hex({"tasks": state.get("tasks") or {}})
 
 
+def check_identity(key: str, identity: Identity) -> None:
+    """Check a subject's ids against its key.
+
+    A test subject (``_`` prefix) is exempt. Otherwise ``subject_id`` is
+    required and must equal the key's first token; ``ear_tag``, when set, must
+    end with the digits of the key's animal id; ``rfid``, when set and the key
+    has a tag token, must end with it.
+
+    Raises:
+        ValueError: naming the subject and the field that disagrees.
+    """
+    if key.startswith("_"):
+        return
+    from murineshiftwork.namespace.paths import parse_subject
+
+    parsed = parse_subject(key)
+    if not identity.subject_id:
+        raise ValueError(
+            f"subject {key!r}: identity.subject_id is required "
+            f"(the lab id, here {parsed['subject_id']!r})"
+        )
+    if identity.subject_id != parsed["subject_id"]:
+        raise ValueError(
+            f"subject {key!r}: identity.subject_id {identity.subject_id!r} does "
+            f"not match the key's {parsed['subject_id']!r}"
+        )
+    digits = re.sub(r"\D", "", parsed["animal_id"])
+    if identity.ear_tag and not re.sub(r"\D", "", identity.ear_tag).endswith(digits):
+        raise ValueError(
+            f"subject {key!r}: identity.ear_tag {identity.ear_tag!r} does not end "
+            f"with the key's animal number {digits!r}"
+        )
+    tag = parsed["tag_id"]
+    if identity.rfid and tag and not identity.rfid.endswith(tag):
+        raise ValueError(
+            f"subject {key!r}: identity.rfid {identity.rfid!r} does not end with "
+            f"the key's tag {tag!r}"
+        )
+
+
 class Subject(_Strict):
     """A subject: identity, settings, and machine-written ``state``."""
 
@@ -343,8 +394,9 @@ class ConfigDocument(_Strict):
     @field_validator("subjects")
     @classmethod
     def _subject_keys(cls, value: dict[str, Subject]) -> dict[str, Subject]:
-        for key in value:
+        for key, subject in value.items():
             check_subject_key(key)
+            check_identity(key, subject.identity)
         return value
 
     @model_validator(mode="after")
