@@ -175,9 +175,11 @@ def _leaves(value: Any, path: tuple[str, ...]) -> Iterator[tuple[str, ...]]:
         yield path
 
 
-def level_problems(settings: Mapping[str, Any], level: str) -> list[str]:
-    """Keys of ``settings`` set at a level that may not set them, one line each."""
-    out: list[str] = []
+def level_problem_keys(
+    settings: Mapping[str, Any], level: str
+) -> list[tuple[tuple[str, ...], str]]:
+    """``(key path, message)`` for every key set at a level that may not set it."""
+    out: list[tuple[tuple[str, ...], str]] = []
     for path in _leaves(settings, ()):
         if not path:
             continue
@@ -185,17 +187,28 @@ def level_problems(settings: Mapping[str, Any], level: str) -> list[str]:
             if len(path) == 3 and path[2] == "enabled":
                 continue
             out.append(
-                f"settings.{'.'.join(path)} cannot be set at level {level!r}: "
-                "a subject or run may only set hooks.<name>.enabled"
+                (
+                    path,
+                    f"settings.{'.'.join(path)} cannot be set at level {level!r}: "
+                    "a subject or run may only set hooks.<name>.enabled",
+                )
             )
             continue
         allowed = allowed_levels(path)
         if level not in allowed:
             out.append(
-                f"settings.{'.'.join(path)} cannot be set at level {level!r} "
-                f"(allowed: {', '.join(sorted(allowed))})"
+                (
+                    path,
+                    f"settings.{'.'.join(path)} cannot be set at level {level!r} "
+                    f"(allowed: {', '.join(sorted(allowed))})",
+                )
             )
     return out
+
+
+def level_problems(settings: Mapping[str, Any], level: str) -> list[str]:
+    """Keys of ``settings`` set at a level that may not set them, one line each."""
+    return [message for _, message in level_problem_keys(settings, level)]
 
 
 def check_levels(settings: Mapping[str, Any], level: str, where: str = "") -> None:
