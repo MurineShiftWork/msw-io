@@ -74,11 +74,11 @@ def test_run_shares_nothing_with_the_config(config):
     before = run.compute_hash()
     box = config.document.machines["machine-a"].boxes["box-a"]
     box.valves[2].calibration.points.clear()  # type: ignore[union-attr]
-    config.document.subjects[S1].settings["sound"]["reward"]["frequency"] = 1
+    config.document.subjects[S1].settings["sound"]["reward"]["amplitude"] = 0.9
     config.document.subjects[S1].identity.aliases.append("x")
     assert run.compute_hash() == before
     assert run.boxes["box-a"]["valves"]["2"]["calibration"]["points"]
-    assert run.settings["sound"]["reward"]["frequency"] == 10000
+    assert run.settings["sound"]["reward"]["amplitude"] == 0.1
     assert run.identity["aliases"] == ()
     run.verify()
 
@@ -256,8 +256,8 @@ def test_canonical_json_refuses_values_without_a_form(value):
 
 
 def test_hash_ignores_number_spelling(config):
-    a = run_of(config, "setup-a", S1, "task_a", overrides={"x": 3})
-    b = run_of(config, "setup-a", S1, "task_a", overrides={"x": 3.0})
+    a = run_of(config, "setup-a", S1, "task_a", overrides={"barcode": {"bits": 3}})
+    b = run_of(config, "setup-a", S1, "task_a", overrides={"barcode": {"bits": 3.0}})
     assert a.payload_sha256 == b.payload_sha256
 
 

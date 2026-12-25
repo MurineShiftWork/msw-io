@@ -96,6 +96,12 @@ from murineshiftwork.config.run import (
     RunSource,
     TaskRef,
 )
+from murineshiftwork.config.settings import (
+    ALLOWED_LEVELS,
+    SettingsEnvelope,
+    allowed_levels,
+    level_problems,
+)
 from murineshiftwork.config.strict_yaml import load_yaml
 
 __all__ = [
@@ -122,6 +128,10 @@ __all__ = [
     "FrozenDict",
     "GroupRef",
     "Identity",
+    "ALLOWED_LEVELS",
+    "SettingsEnvelope",
+    "allowed_levels",
+    "level_problems",
     "Level",
     "LoadedConfig",
     "Machine",

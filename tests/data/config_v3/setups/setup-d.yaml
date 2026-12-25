@@ -6,5 +6,5 @@ setups:
     machine: machine-b
     uses: {bpod: bpod-2, box: box-d, sound: speaker-2, cameras: cams-2}
     settings:
-      barcode: {bit_duration_ms: 100.0}
+      barcode: {bit_duration_s: 0.1}
       cameras: {failure: abort}

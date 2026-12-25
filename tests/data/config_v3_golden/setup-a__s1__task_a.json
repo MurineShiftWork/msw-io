@@ -225,14 +225,15 @@
   },
   "settings": {
     "barcode": {
-      "bit_duration_ms": 35.0,
+      "bit_duration_s": 0.035,
       "bits": 20
     },
     "sound": {
       "reward": {
-        "frequency": 10000,
+        "kind": "tone",
         "duration_s": 0.1,
-        "amplitude": 0.1
+        "amplitude": 0.1,
+        "frequency_hz": 10000
       }
     },
     "tasks": {
@@ -760,10 +761,10 @@
       "line": null,
       "file": null
     },
-    "/settings/barcode/bit_duration_ms": {
+    "/settings/barcode/bit_duration_s": {
       "level": "defaults",
       "origin": "pkg:task_a",
-      "key": "/barcode/bit_duration_ms",
+      "key": "/barcode/bit_duration_s",
       "line": null,
       "file": null
     },
@@ -795,10 +796,17 @@
       "line": 8,
       "file": "subjects/prj001_m0001.yaml"
     },
-    "/settings/sound/reward/frequency": {
+    "/settings/sound/reward/frequency_hz": {
       "level": "subject",
       "origin": "subjects/prj001_m0001.yaml",
-      "key": "/subjects/prj001_m0001/settings/sound/reward/frequency",
+      "key": "/subjects/prj001_m0001/settings/sound/reward/frequency_hz",
+      "line": 8,
+      "file": "subjects/prj001_m0001.yaml"
+    },
+    "/settings/sound/reward/kind": {
+      "level": "subject",
+      "origin": "subjects/prj001_m0001.yaml",
+      "key": "/subjects/prj001_m0001/settings/sound/reward/kind",
       "line": 8,
       "file": "subjects/prj001_m0001.yaml"
     },
@@ -961,6 +969,6 @@
     "msw-io": "0.0.0",
     "task-package": "1.0.0"
   },
-  "defaults_sha256": "1b9548b3901754d16df441d958ea667635fae89103fab84206f7bce25f07c9fc",
-  "payload_sha256": "23dc6e3c6153ffc589db01254bd7142024a2c4056e76dd78e0605c65f1a9d7ec"
+  "defaults_sha256": "6d69d836d1e62c621060e44391d124c0dea58d2685b7e71d00721a581418a805",
+  "payload_sha256": "6fab751cbafd0b318d6543bb1b3d86a6a420cff693de6b7cea573af82324c348"
 }

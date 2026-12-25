@@ -4,7 +4,7 @@ tasks:
   task_a:
     requires: [bpod, box, sound]
     settings:
-      sound: {reward: {frequency: -1, duration_s: 0.2, amplitude: 0.15}}
+      sound: {reward: {kind: noise, duration_s: 0.2, amplitude: 0.15}}
       tasks:
         task_a:
           curriculum: {enabled: true}

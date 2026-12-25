@@ -6,6 +6,6 @@ setups:
     machine: machine-b
     uses: {bpod: bpod-1, box: box-c, stage: stage-1, scale: scale-1, sound: speaker-1, cameras: cams-1}
     settings:
-      barcode: {bit_duration_ms: 100.0}
+      barcode: {bit_duration_s: 0.1}
       cameras: {failure: continue}
-      hooks: {post_task: [weigh_subject]}
+      hooks: {weigh_subject: {phase: post_task}}
