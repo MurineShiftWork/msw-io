@@ -102,7 +102,7 @@ def test_json_and_yaml_round_trip(config):
 def test_payload_records_version_and_features(run):
     data = json.loads(run.to_json())
     assert data["model"] == "msw.resolved_run"
-    assert data["schema_version"] == PAYLOAD_VERSION == "1.1"
+    assert data["schema_version"] == PAYLOAD_VERSION == "1.2"
     assert data["config_schema_version"] == 3
     assert data["features"] == []
 

@@ -1,6 +1,6 @@
 {
   "model": "msw.resolved_run",
-  "schema_version": "1.1",
+  "schema_version": "1.2",
   "features": [],
   "config_schema_version": 3,
   "kind": "session",
@@ -509,6 +509,13 @@
       "line": null,
       "file": null
     },
+    "/claims_sha256": {
+      "level": null,
+      "origin": null,
+      "key": null,
+      "line": null,
+      "file": null
+    },
     "/config_schema_version": {
       "level": null,
       "origin": null,
@@ -970,5 +977,6 @@
     "task-package": "1.0.0"
   },
   "defaults_sha256": "6d69d836d1e62c621060e44391d124c0dea58d2685b7e71d00721a581418a805",
-  "payload_sha256": "6fab751cbafd0b318d6543bb1b3d86a6a420cff693de6b7cea573af82324c348"
+  "claims_sha256": "e1fdcad026ebc37424a8b1c998b95778d8a9de510792924e46e17fb87607bea4",
+  "payload_sha256": "36588681b1343a93c4b9cfab0c7036b81b4bb71f21b3cec982520324c142e9e3"
 }
