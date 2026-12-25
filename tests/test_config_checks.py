@@ -258,30 +258,35 @@ def test_null_is_a_value_at_every_level(config):
         "setup-c",
         S2,
         PS,
-        overrides={"barcode": {"bit_duration_ms": None}, "new_key": None},
+        overrides={
+            "barcode": {"bit_duration_s": None},
+            "tasks": {PS: {"new_key": None}},
+        },
     )
     levels = settings_levels(run, prov)
-    assert levels["/barcode/bit_duration_ms"] == (None, "run")
-    assert levels["/new_key"] == (None, "run")
+    assert levels["/barcode/bit_duration_s"] == (None, "run")
+    assert levels[f"/tasks/{PS}/new_key"] == (None, "run")
 
 
 def test_null_from_a_later_file_replaces(tmp_path):
     override = tmp_path / "override.yaml"
     override.write_text(
         f"schema_version: 3\nsubjects:\n  {S1}:\n    settings:\n"
-        "      sound: {reward: {frequency: null}}\n",
+        "      sound: {reward: {frequency_hz: null}}\n",
         encoding="utf-8",
     )
     run, prov = resolution_of(load_config(TREE, [override]), "setup-a", S1, "task_a")
-    assert run.settings["sound"]["reward"]["frequency"] is None
-    assert prov["/settings/sound/reward/frequency"].file == ("cli:-f[0]:override.yaml")
+    assert run.settings["sound"]["reward"]["frequency_hz"] is None
+    assert prov["/settings/sound/reward/frequency_hz"].file == (
+        "cli:-f[0]:override.yaml"
+    )
 
 
 def test_inherit_in_a_later_file_shows_the_level_below(tmp_path):
     override = tmp_path / "override.yaml"
     override.write_text(
         f"schema_version: 3\nsubjects:\n  {S1}:\n    settings:\n"
-        "      sound: {reward: {frequency: <inherit>, amplitude: <inherit>}}\n"
+        "      sound: {reward: {kind: <inherit>, amplitude: <inherit>}}\n"
         "machines:\n  machine-a:\n    boxes:\n      box-b: <inherit>\n",
         encoding="utf-8",
     )
@@ -289,7 +294,7 @@ def test_inherit_in_a_later_file_shows_the_level_below(tmp_path):
     assert "box-b" not in loaded.document.machines["machine-a"].boxes
     run, prov = resolution_of(loaded, "setup-a", S1, "task_a")
     levels = settings_levels(run, prov)
-    assert levels["/sound/reward/frequency"] == (-1, "task")
+    assert levels["/sound/reward/kind"] == ("noise", "task")
     assert levels["/sound/reward/amplitude"] == (0.15, "task")
     assert levels["/sound/reward/duration_s"] == (0.1, "subject")
     assert "<inherit>" not in run.to_json()
@@ -301,15 +306,16 @@ def test_inherit_at_the_run_level_keeps_the_level_below(config):
         "setup-a",
         S1,
         "task_a",
-        overrides={"sound": {"reward": {"frequency": INHERIT}}, "absent": INHERIT},
+        overrides={"sound": {"reward": {"frequency_hz": INHERIT}}, "absent": INHERIT},
     )
     levels = settings_levels(run, prov)
-    assert levels["/sound/reward/frequency"] == (10000, "subject")
+    assert levels["/sound/reward/frequency_hz"] == (10000, "subject")
     assert "/absent" not in levels
 
 
 def test_inherit_marker_cannot_be_a_list_item():
-    fragment = {"schema_version": 3, "tasks": {"t": {"settings": {"x": [INHERIT]}}}}
+    settings = {"tasks": {"t": {"x": [INHERIT]}}}
+    fragment = {"schema_version": 3, "tasks": {"t": {"settings": settings}}}
     with pytest.raises(ConfigError, match="list item"):
         merge_fragments([("f", fragment)])
 

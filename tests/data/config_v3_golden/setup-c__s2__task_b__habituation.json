@@ -199,7 +199,7 @@
   },
   "settings": {
     "barcode": {
-      "bit_duration_ms": 100.0,
+      "bit_duration_s": 0.1,
       "bits": 20
     },
     "cameras": {
@@ -250,9 +250,9 @@
       }
     },
     "hooks": {
-      "post_task": [
-        "weigh_subject"
-      ]
+      "weigh_subject": {
+        "phase": "post_task"
+      }
     }
   },
   "state": {},
@@ -796,10 +796,10 @@
       "line": null,
       "file": null
     },
-    "/settings/barcode/bit_duration_ms": {
+    "/settings/barcode/bit_duration_s": {
       "level": "setup",
       "origin": "setups/setup-c.yaml",
-      "key": "/setups/setup-c/settings/barcode/bit_duration_ms",
+      "key": "/setups/setup-c/settings/barcode/bit_duration_s",
       "line": 9,
       "file": "setups/setup-c.yaml"
     },
@@ -831,10 +831,10 @@
       "line": 7,
       "file": "tasks/task_b.yaml"
     },
-    "/settings/hooks/post_task": {
+    "/settings/hooks/weigh_subject/phase": {
       "level": "setup",
       "origin": "setups/setup-c.yaml",
-      "key": "/setups/setup-c/settings/hooks/post_task",
+      "key": "/setups/setup-c/settings/hooks/weigh_subject/phase",
       "line": 11,
       "file": "setups/setup-c.yaml"
     },
@@ -1067,6 +1067,6 @@
     "msw-io": "0.0.0",
     "task-package": "1.0.0"
   },
-  "defaults_sha256": "c446f6e5f54c11d0b441480b3a4a0834bbef4b4f1d26152bbf74e04bff58ede0",
-  "payload_sha256": "1330e3d939fbb30656ac0ba7fee075c0d557d77790776e103b50cf173324896d"
+  "defaults_sha256": "f4c85011b134cee4f0196d67c77dc3e8e7fcf2ccf97320ff18900b46620cce21",
+  "payload_sha256": "2973fb8ab44c1fd42d5e401f072ca450cddb34b0a356b6ae9b6b8dbc1122ae8c"
 }

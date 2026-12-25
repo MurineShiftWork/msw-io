@@ -17,9 +17,10 @@ A document has five sections, each a collection keyed by name:
 
 Authored files are strict: unknown keys are refused everywhere except in a device's
 type-specific fields (which differ per device type and plugin) and in a subject's
-identity, so a typo fails instead of being ignored. Settings are a free-form nested
-mapping with one rule (shared keys plain, task keys under ``tasks.<task>``, procedure
-keys under ``procedures.<name>``).
+identity, so a typo fails instead of being ignored. Settings follow one envelope at
+every level (:mod:`murineshiftwork.config.settings`): core keys typed, task keys under
+``tasks.<task>``, procedure keys under ``procedures.<name>``, and each key settable
+only at the levels the envelope allows.
 
 Device types and roles are closed sets: each role a setup fills accepts only certain
 device types (:data:`ROLE_DEVICE_TYPES`), and the ``box`` role takes a box.
@@ -49,6 +50,7 @@ from pydantic import (
 from murineshiftwork.components import RewardLine, ValveCalibration
 from murineshiftwork.config.canonical import sha256_hex
 from murineshiftwork.config.ids import EntityKind, check_entity_id, check_subject_key
+from murineshiftwork.config.settings import check_envelope, level_problems
 
 SCHEMA_VERSION: Final = 3
 """The config schema version this package reads and writes."""
@@ -85,11 +87,7 @@ ROLE_DEVICE_TYPES: Final[Mapping[str, frozenset[str]]] = {
 
 
 def _check_settings(value: dict[str, Any]) -> dict[str, Any]:
-    if "task" in value:
-        raise ValueError(
-            "settings.task is not a settings key: task settings go under "
-            "settings.tasks.<task name>"
-        )
+    check_envelope(value)
     for key in SCOPED_KEYS:
         blocks = value.get(key)
         if blocks is None:
@@ -102,8 +100,10 @@ def _check_settings(value: dict[str, Any]) -> dict[str, Any]:
 
 
 Settings = Annotated[dict[str, Any], AfterValidator(_check_settings)]
-"""Free-form settings: shared keys plain, task keys under ``tasks.<task>``,
-procedure keys under ``procedures.<name>``."""
+"""One level's settings, checked against the envelope
+(:class:`~murineshiftwork.config.settings.SettingsEnvelope`) and kept as given: core
+keys typed, task keys under ``tasks.<task>``, procedure keys under
+``procedures.<name>``."""
 
 
 def _iso_timestamp(value: str) -> str:
@@ -367,6 +367,10 @@ def check_identity(key: str, identity: Identity) -> None:
         )
 
 
+def _at(where: str, settings: Mapping[str, Any], level: str) -> list[str]:
+    return [f"{where}: {p}" for p in level_problems(settings, level)]
+
+
 class Subject(_Strict):
     """A subject: identity, settings, and machine-written ``state``."""
 
@@ -398,6 +402,23 @@ class ConfigDocument(_Strict):
             check_subject_key(key)
             check_identity(key, subject.identity)
         return value
+
+    @model_validator(mode="after")
+    def _settings_levels(self) -> ConfigDocument:
+        problems: list[str] = []
+        for name, machine in self.machines.items():
+            problems += _at(f"machines.{name}", machine.settings, "machine")
+        for name, setup in self.setups.items():
+            problems += _at(f"setups.{name}", setup.settings, "setup")
+        for name, task in self.tasks.items():
+            problems += _at(f"tasks.{name}", task.settings, "task")
+            for mode, block in task.modes.items():
+                problems += _at(f"tasks.{name}.modes.{mode}", block, "mode")
+        for name, subject in self.subjects.items():
+            problems += _at(f"subjects.{name}", subject.settings, "subject")
+        if problems:
+            raise ValueError("; ".join(problems))
+        return self
 
     @model_validator(mode="after")
     def _unique_ids(self) -> ConfigDocument:

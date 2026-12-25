@@ -32,8 +32,8 @@ PACKAGES = {"msw-io": "0.0.0", "task-package": "1.0.0"}
 # Level 0: stand-in for the task packages' own defaults and code versions.
 PACKAGE_DEFAULTS: dict[str, dict[str, Any]] = {
     "task_a": {
-        "barcode": {"bit_duration_ms": 35.0, "bits": 20},
-        "sound": {"reward": {"frequency": -1, "duration_s": 0.2, "amplitude": 0.15}},
+        "barcode": {"bit_duration_s": 0.035, "bits": 20},
+        "sound": {"reward": {"kind": "noise", "duration_s": 0.2, "amplitude": 0.15}},
         "tasks": {
             "task_a": {
                 "curriculum": {"enabled": False},
@@ -43,7 +43,7 @@ PACKAGE_DEFAULTS: dict[str, dict[str, Any]] = {
         },
     },
     PS: {
-        "barcode": {"bit_duration_ms": 35.0, "bits": 20},
+        "barcode": {"bit_duration_s": 0.035, "bits": 20},
         "cameras": {"record": {"video": False}},
         "tasks": {PS: {"n_max_trials": 1500}},
     },

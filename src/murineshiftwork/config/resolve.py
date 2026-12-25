@@ -97,6 +97,7 @@ from murineshiftwork.config.run import (
     RunSource,
     TaskRef,
 )
+from murineshiftwork.config.settings import level_problems
 from murineshiftwork.config.strict_yaml import load_yaml
 
 ReferenceLoader = Callable[[str], Any]
@@ -391,6 +392,12 @@ def resolve(
     for level, block in request.level_overrides.items():
         at = max(i for i, b in enumerate(levels) if b.level == level) + 1
         levels.insert(at, _Block(level, "request", block, ("level_overrides", level)))
+    # config levels were checked when the document loaded; a run's values here
+    for block in levels:
+        if block.kind == "request" and block.settings:
+            problems = level_problems(block.settings, block.level)
+            if problems:
+                raise ConfigError("; ".join(problems))
 
     _check_roles(
         setup_name,

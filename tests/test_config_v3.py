@@ -85,13 +85,17 @@ def test_extra_file_wins_and_is_labelled(tmp_path):
 def test_merge_replaces_subtree_and_its_provenance():
     loaded = merge_fragments(
         [
-            ("a", {"schema_version": 3, "tasks": {"t": {"settings": {"x": {"y": 1}}}}}),
-            ("b", {"schema_version": 3, "tasks": {"t": {"settings": {"x": [1, 2]}}}}),
+            ("a", _task_settings({"x": {"y": 1}})),
+            ("b", _task_settings({"x": [1, 2]})),
             ("c", {"schema_version": 3, "tasks": {"t": {"settings": {}}}}),
         ]
     )
-    assert loaded.document.tasks["t"].settings == {"x": [1, 2]}
-    assert loaded.sources == {("tasks", "t", "settings", "x"): "b"}
+    assert loaded.document.tasks["t"].settings == {"tasks": {"t": {"x": [1, 2]}}}
+    assert loaded.sources == {("tasks", "t", "settings", "tasks", "t", "x"): "b"}
+
+
+def _task_settings(block):
+    return {"schema_version": 3, "tasks": {"t": {"settings": {"tasks": {"t": block}}}}}
 
 
 @pytest.mark.parametrize("version", [None, 2, 4, "3", 3.0, True])
@@ -129,9 +133,10 @@ def test_devices_keep_type_specific_fields(config):
 def test_setup_a_s1_task_a(config):
     run, prov = resolution_of(config, "setup-a", S1, "task_a")
     assert settings_levels(run, prov) == {
-        "/barcode/bit_duration_ms": (35.0, "defaults"),
+        "/barcode/bit_duration_s": (0.035, "defaults"),
         "/barcode/bits": (20, "defaults"),
-        "/sound/reward/frequency": (10000, "subject"),
+        "/sound/reward/kind": ("tone", "subject"),
+        "/sound/reward/frequency_hz": (10000, "subject"),
         "/sound/reward/duration_s": (0.1, "subject"),
         "/sound/reward/amplitude": (0.1, "subject"),
         "/tasks/task_a/curriculum/enabled": (True, "task"),
@@ -181,12 +186,12 @@ def test_setup1_s2_task_b_habituation_with_override(config):
     assert levels[f"/tasks/{PS}/n_max_trials"] == (100, "run")
     assert levels[f"/tasks/{PS}/probabilities"] == (((100, 99), (99, 100)), "mode")
     assert levels[f"/tasks/{PS}/min_block_length"] == (20, "task")
-    assert levels["/barcode/bit_duration_ms"] == (100.0, "setup")
+    assert levels["/barcode/bit_duration_s"] == (0.1, "setup")
     assert levels["/barcode/bits"] == (20, "defaults")
     assert levels["/cameras/record/video"] == (True, "task")
     assert levels["/cameras/record/cameras"] == (("face", "body"), "subject")
     assert levels["/cameras/failure"] == ("continue", "setup")
-    assert levels["/hooks/post_task"] == (("weigh_subject",), "setup")
+    assert levels["/hooks/weigh_subject/phase"] == ("post_task", "setup")
     assert len(levels) == 20
     # Option (b): the subject's task_a block does not reach this task.
     assert set(run.settings["tasks"]) == {PS}

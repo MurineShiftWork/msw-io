@@ -75,17 +75,21 @@ def test_sets_fill_overrides_by_level_and_are_recorded():
         S1,
         "task_a",
         overrides={"barcode": {"bits": 10}},
-        sets=["barcode.bits=12", "setup:barcode.bits=30", "task:sound.on=true"],
+        sets=[
+            "barcode.bits=12",
+            "setup:barcode.bits=30",
+            "task:sound.reward.enabled=true",
+        ],
     )
     assert req.overrides == {"barcode": {"bits": 12}}
     assert req.level_overrides == {
         "setup": {"barcode": {"bits": 30}},
-        "task": {"sound": {"on": True}},
+        "task": {"sound": {"reward": {"enabled": True}}},
     }
     assert req.sets == (
         "barcode.bits=12",
         "setup:barcode.bits=30",
-        "task:sound.on=true",
+        "task:sound.reward.enabled=true",
     )
 
 
@@ -100,7 +104,11 @@ def test_sets_fill_overrides_by_level_and_are_recorded():
             "does not take",
         ),
         (
-            {"kind": "check", "setup": "s", "level_overrides": {"subject": {"x": 1}}},
+            {
+                "kind": "check",
+                "setup": "s",
+                "level_overrides": {"subject": {"barcode": {"bits": 1}}},
+            },
             "cannot set values at levels",
         ),
     ],
@@ -119,11 +127,11 @@ def test_level_override_sits_at_its_level(config):
         "setup-a",
         S1,
         "task_a",
-        sets=["setup:sound.reward.frequency=5000", "setup:barcode.bits=24"],
+        sets=["setup:sound.reward.amplitude=0.5", "setup:barcode.bits=24"],
     )
     levels = settings_levels(run, prov)
     # The subject still wins over a setup-level value; the defaults do not.
-    assert levels["/sound/reward/frequency"] == (10000, "subject")
+    assert levels["/sound/reward/amplitude"] == (0.1, "subject")
     assert levels["/barcode/bits"] == (24, "setup")
     origin = prov["/settings/barcode/bits"].origin
     assert (origin.kind, origin.level, origin.key) == (
@@ -131,24 +139,24 @@ def test_level_override_sits_at_its_level(config):
         "setup",
         "/level_overrides/setup/barcode/bits",
     )
-    beaten = prov["/settings/sound/reward/frequency"].overrode
+    beaten = prov["/settings/sound/reward/amplitude"].overrode
     assert [(o.kind, o.level, o.value) for o in beaten] == [
-        ("config", "task", -1),
-        ("request", "setup", 5000),
-        ("package", "defaults", -1),
+        ("config", "task", 0.15),
+        ("request", "setup", 0.5),
+        ("package", "defaults", 0.15),
     ]
 
 
 def test_run_level_beats_everything(config):
     run, prov = resolution_of(
-        config, "setup-a", S1, "task_a", sets=["sound.reward.frequency=7000"]
+        config, "setup-a", S1, "task_a", sets=["sound.reward.amplitude=0.7"]
     )
-    assert run.settings["sound"]["reward"]["frequency"] == 7000
-    leaf = prov["/settings/sound/reward/frequency"]
+    assert run.settings["sound"]["reward"]["amplitude"] == 0.7
+    leaf = prov["/settings/sound/reward/amplitude"]
     assert (leaf.origin.kind, leaf.level, leaf.origin.key) == (
         "request",
         "run",
-        "/overrides/sound/reward/frequency",
+        "/overrides/sound/reward/amplitude",
     )
     assert [o.level for o in leaf.overrode] == ["subject", "task", "defaults"]
 
@@ -295,14 +303,14 @@ def test_record_names_origin_key_and_line(config):
         sets=["setup:barcode.bits=24"],
         package="task-package",
     )
-    src = run.provenance["/settings/sound/reward/frequency"]
+    src = run.provenance["/settings/sound/reward/amplitude"]
     assert (src.level, src.origin, src.key, src.line) == (
         "subject",
         f"subjects/{S1}.yaml",
-        f"/subjects/{S1}/settings/sound/reward/frequency",
+        f"/subjects/{S1}/settings/sound/reward/amplitude",
         8,
     )
-    default = run.provenance["/settings/barcode/bit_duration_ms"]
+    default = run.provenance["/settings/barcode/bit_duration_s"]
     assert (default.level, default.origin, default.line) == (
         "defaults",
         "pkg:task-package==1.0.0:task_a",
@@ -328,7 +336,7 @@ def test_loaded_config_keeps_merge_events_and_lines(tmp_path):
     override = tmp_path / "override.yaml"
     override.write_text(
         f"schema_version: 3\nsubjects:\n  {S1}:\n    settings:\n"
-        "      sound: {reward: {frequency: <inherit>, novalue: <inherit>}}\n",
+        "      sound: {reward: {amplitude: <inherit>, novalue: <inherit>}}\n",
         encoding="utf-8",
     )
     loaded = load_config(TREE, [override])
@@ -336,14 +344,14 @@ def test_loaded_config_keeps_merge_events_and_lines(tmp_path):
     events = [
         (e.action, e.label, e.path[-1])
         for e in loaded.events
-        if e.path[: len(path)] == path and e.path[-1] in ("frequency", "novalue")
+        if e.path[: len(path)] == path and e.path[-1] in ("amplitude", "novalue")
     ]
     assert events == [
-        ("set", f"subjects/{S1}.yaml", "frequency"),
-        ("cleared", "cli:-f[0]:override.yaml", "frequency"),
+        ("set", f"subjects/{S1}.yaml", "amplitude"),
+        ("cleared", "cli:-f[0]:override.yaml", "amplitude"),
         ("inherit", "cli:-f[0]:override.yaml", "novalue"),
     ]
-    assert loaded.line("cli:-f[0]:override.yaml", (*path, "frequency")) == 5
+    assert loaded.line("cli:-f[0]:override.yaml", (*path, "amplitude")) == 5
     assert loaded.line(f"subjects/{S1}.yaml", ("subjects", S1, "id")) == 5
 
 
@@ -351,36 +359,38 @@ def test_provenance_records_the_file_a_later_file_replaced(tmp_path):
     override = tmp_path / "override.yaml"
     override.write_text(
         f"schema_version: 3\nsubjects:\n  {S1}:\n    settings:\n"
-        "      sound: {reward: {frequency: 12000}}\n",
+        "      sound: {reward: {amplitude: 0.12}}\n",
         encoding="utf-8",
     )
     _, prov = resolution_of(load_config(TREE, [override]), "setup-a", S1, "task_a")
-    leaf = prov["/settings/sound/reward/frequency"]
+    leaf = prov["/settings/sound/reward/amplitude"]
     assert leaf.file == "cli:-f[0]:override.yaml"
     assert [(o.level, o.file, o.value) for o in leaf.overrode] == [
-        ("subject", f"subjects/{S1}.yaml", 10000),
-        ("task", "tasks/task_a.yaml", -1),
-        ("defaults", None, -1),
+        ("subject", f"subjects/{S1}.yaml", 0.1),
+        ("task", "tasks/task_a.yaml", 0.15),
+        ("defaults", None, 0.15),
     ]
 
 
 def test_provenance_of_a_subtree_replaced_by_a_scalar(config):
     _, prov = resolution_of(
-        config, "setup-a", S1, "task_a", overrides={"sound": {"reward": "off"}}
+        config,
+        "setup-a",
+        S1,
+        "task_a",
+        overrides={"tasks": {"task_a": {"reward_perturbation": "off"}}},
     )
-    leaf = prov["/settings/sound/reward"]
-    replaced = {(o.key, o.value) for o in leaf.overrode if o.level == "subject"}
-    assert replaced == {
-        (f"/subjects/{S1}/settings/sound/reward/frequency", 10000),
-        (f"/subjects/{S1}/settings/sound/reward/duration_s", 0.1),
-        (f"/subjects/{S1}/settings/sound/reward/amplitude", 0.1),
-    }
+    leaf = prov["/settings/tasks/task_a/reward_perturbation"]
+    replaced = {o.key: o.value for o in leaf.overrode if o.level == "subject"}
+    base = f"/subjects/{S1}/settings/tasks/task_a/reward_perturbation"
+    assert replaced[f"{base}/enabled"] is True
+    assert replaced[f"{base}/target"] == "position"
 
 
 def test_provenance_map_round_trips_as_data(config):
     _, prov = resolution_of(config, "setup-a", S1, "task_a")
     assert prov.for_prefix("/settings/barcode").keys() == {
-        "/settings/barcode/bit_duration_ms",
+        "/settings/barcode/bit_duration_s",
         "/settings/barcode/bits",
     }
     assert Provenance.from_data(prov.to_data()) == prov
