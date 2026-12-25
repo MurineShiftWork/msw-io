@@ -17,8 +17,10 @@ Order of work:
    every liquid-reward port of the box has a calibrated valve (a calibration
    procedure runs before there is one); and every ``settings.tasks.<t>`` and
    ``settings.procedures.<p>`` block taking part in the run names a known one.
-3. Inline the files that selected devices reference (:data:`FILE_REFERENCES`), so
-   the payload carries no file references.
+3. Inline the files that selected devices reference: a camera group's backend
+   claim names its file fields (:mod:`~murineshiftwork.config.claims`). With the
+   claimant installed the payload carries no file references; without it the
+   section is opaque and keeps the reference, and bind refuses it.
 4. Merge settings by level (:data:`~murineshiftwork.config.run.Level`):
 
    - session: package defaults < machine < setup < task < mode < subject < run;
@@ -51,9 +53,16 @@ from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path, PurePosixPath
 from typing import Any, Literal
 
+from msw_plugin_api.sections import ClaimSet
 from pydantic import TypeAdapter, ValidationError
 
 from murineshiftwork.config.canonical import sha256_hex
+from murineshiftwork.config.claims import (
+    check_settings,
+    claim_set,
+    entity_sections,
+    file_fields,
+)
 from murineshiftwork.config.errors import (
     ConfigError,
     RequirementError,
@@ -67,7 +76,6 @@ from murineshiftwork.config.merge import (
     KeyPath,
     Replaced,
     deep_merge,
-    iter_leaves,
     to_jsonable,
     to_pointer,
 )
@@ -86,6 +94,7 @@ from murineshiftwork.config.provenance import (
     Provenance,
     Resolution,
     ValueOrigin,
+    iter_payload_leaves,
 )
 from murineshiftwork.config.request import RunRequest
 from murineshiftwork.config.run import (
@@ -102,9 +111,6 @@ from murineshiftwork.config.strict_yaml import load_yaml
 
 ReferenceLoader = Callable[[str], Any]
 """Hook that returns the parsed content of a file referenced from the config."""
-
-FILE_REFERENCES: Mapping[str, tuple[str, ...]] = {"cameras": ("config",)}
-"""Device fields that hold a file reference, by device type."""
 
 MSW_IO_DIST = "msw-io"
 
@@ -218,7 +224,7 @@ def resolve(
     source: RunSource | None = None,
     resolved_by: str = "local",
     load_reference: ReferenceLoader | None = None,
-    file_references: Mapping[str, tuple[str, ...]] = FILE_REFERENCES,
+    claims: ClaimSet | None = None,
 ) -> Resolution:
     """Resolve one request into a self-contained, hashed payload and its provenance.
 
@@ -251,7 +257,9 @@ def resolve(
         resolved_by: ``local`` or the name of the resolving server.
         load_reference: hook that inlines referenced files; defaults to reading
             inside the loaded config's root.
-        file_references: device fields that hold a file reference, by type.
+        claims: claims for file fields and the hook and task blocks; the
+            loaded config's, or the installed plugins' plus core's for a bare
+            document.
 
     Raises:
         ConfigError: for invalid package defaults, or a task version that
@@ -269,9 +277,11 @@ def resolve(
         source = source or config.source
         if load_reference is None and config.root is not None:
             load_reference = file_reference_loader(config.root)
+        claims = claims or config.claims
     else:
         doc, sources, history = config, {}, {}
         line_of = _no_line
+    claims = claim_set(claims) if claims is None else claims
     source = source or RunSource()
 
     setup_name = request.setup
@@ -436,6 +446,11 @@ def resolve(
         settings.setdefault("tasks", {}).setdefault(task, {})
     if procedure is not None:
         settings.setdefault("procedures", {}).setdefault(procedure, {})
+    claim_errors = [
+        str(f) for f in check_settings(settings, claims) if f.severity == "error"
+    ]
+    if claim_errors:
+        raise ConfigError("; ".join(claim_errors))
 
     # --- entities --------------------------------------------------------------
     devices: dict[str, Any] = {}
@@ -451,7 +466,7 @@ def resolve(
                 name,
                 machine_cfg.devices[name].model_dump(mode="json", exclude_unset=True),
                 load_reference,
-                file_references,
+                claims,
                 inlined,
             )
 
@@ -526,7 +541,7 @@ def resolve(
     provenance = Provenance(
         {
             to_pointer(path): rules.leaf(path)
-            for path, _ in iter_leaves(
+            for path, _ in iter_payload_leaves(
                 run.model_dump(mode="json", exclude={"provenance"})
             )
         }
@@ -861,36 +876,41 @@ def _inline_device(
     name: str,
     spec: dict[str, Any],
     load_reference: ReferenceLoader | None,
-    file_references: Mapping[str, tuple[str, ...]],
+    claims: ClaimSet,
     inlined: dict[KeyPath, str],
 ) -> dict[str, Any]:
-    for field_name in file_references.get(spec["type"], ()):
-        reference = spec.get(field_name)
-        if reference is None:
+    machine = {"devices": {name: spec}}
+    for keys, section in list(entity_sections(machine)):
+        if keys[0] != "devices" or not isinstance(section, dict):
             continue
-        if not isinstance(reference, str):
-            raise UnresolvedReferenceError(
-                f"device {name!r}: {field_name!r} must be a file reference, found "
-                f"{type(reference).__name__}"
-            )
-        check_reference(reference)
-        if load_reference is None:
-            raise UnresolvedReferenceError(
-                f"device {name!r} references {reference!r} in {field_name!r}, and "
-                "no reference loader is available to inline it"
-            )
-        try:
-            content = to_jsonable(load_reference(reference))
-        except (TypeError, ValueError) as exc:
-            if isinstance(exc, ConfigError):
-                raise
-            raise UnresolvedReferenceError(f"{reference}: {exc}") from exc
-        spec[field_name] = {
-            "file": reference,
-            "content_sha256": sha256_hex(content),
-            "content": content,
-        }
-        inlined[(name, field_name)] = reference
+        for field_name in file_fields(claims, machine, keys):
+            reference = section.get(field_name)
+            if reference is None:
+                continue
+            where = ".".join((*keys[1:], field_name))
+            if not isinstance(reference, str):
+                raise UnresolvedReferenceError(
+                    f"device {where}: must be a file reference, found "
+                    f"{type(reference).__name__}"
+                )
+            check_reference(reference)
+            if load_reference is None:
+                raise UnresolvedReferenceError(
+                    f"device {where} references {reference!r}, and no reference "
+                    "loader is available to inline it"
+                )
+            try:
+                content = to_jsonable(load_reference(reference))
+            except (TypeError, ValueError) as exc:
+                if isinstance(exc, ConfigError):
+                    raise
+                raise UnresolvedReferenceError(f"{reference}: {exc}") from exc
+            section[field_name] = {
+                "file": reference,
+                "content_sha256": sha256_hex(content),
+                "content": content,
+            }
+            inlined[(*keys[1:], field_name)] = reference
     return spec
 
 

@@ -5,6 +5,10 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+import pytest
+from msw_plugin_api.sections import ClaimSet, SectionClaim
+from pydantic import BaseModel, ConfigDict
+
 from murineshiftwork.config import (
     LoadedConfig,
     Provenance,
@@ -110,3 +114,33 @@ def tree_as_one_fragment() -> dict[str, Any]:
 def one_fragment_config() -> LoadedConfig:
     """The example tree merged from one in-memory fragment."""
     return merge_fragments([("all.yaml", tree_as_one_fragment())], root=TREE)
+
+
+class RceSettings(BaseModel):
+    """Stand-in for the rce backend's group settings."""
+
+    model_config = ConfigDict(extra="forbid")
+    config: str | dict[str, Any] | None = None
+
+
+RCE_CLAIM = SectionClaim(
+    "devices.*[type=cameras].groups.*[backend=rce].settings",
+    RceSettings,
+    file_fields=("config",),
+    owner="msw-rce",
+    version="0.0.0",
+)
+"""The rce backend's claim, as if its package were installed."""
+
+
+def installed_claims() -> ClaimSet:
+    """What discovery returns in these tests: the rce backend only."""
+    return ClaimSet.build([RCE_CLAIM])
+
+
+@pytest.fixture(autouse=True)
+def installed_rce_claim(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Import into a test module: its loads see the rce claim as installed."""
+    import murineshiftwork.config.claims as claims_mod
+
+    monkeypatch.setattr(claims_mod, "discover_config_sections", installed_claims)

@@ -66,12 +66,12 @@
   "devices": {
     "bpod-1": {
       "id": "dev-b0000011",
-      "type": "bpod",
-      "port_by_path": "pci-0000-usb-0:1.1:1.0"
+      "port_by_path": "pci-0000-usb-0:1.1:1.0",
+      "type": "bpod"
     },
     "stage-1": {
-      "type": "stage_tower",
       "port_by_path": "pci-0000-usb-0:1.2:1.0-port0",
+      "type": "stage_tower",
       "axes": {
         "x": {
           "id": 11,
@@ -98,8 +98,8 @@
       }
     },
     "scale-1": {
-      "type": "scale",
-      "port_by_path": "pci-0000-usb-0:1.4:1.0"
+      "port_by_path": "pci-0000-usb-0:1.4:1.0",
+      "type": "scale"
     },
     "speaker-1": {
       "type": "sound",
@@ -107,23 +107,30 @@
     },
     "cams-1": {
       "type": "cameras",
-      "backend": "rce",
-      "config": {
-        "file": "device_configs/cameras/setup-c.cameras.yaml",
-        "content_sha256": "c6dd58727096a4a78d03cbcdf625eaf5d51ee6c2c53035ccdd1a4d78cc622d27",
-        "content": {
-          "cameras": {
-            "face": {
-              "serial": "CAM-0001",
-              "fps": 30
-            },
-            "body": {
-              "serial": "CAM-0002",
-              "fps": 30
+      "groups": [
+        {
+          "name": "rce",
+          "backend": "rce",
+          "settings": {
+            "config": {
+              "file": "device_configs/cameras/setup-c.cameras.yaml",
+              "content_sha256": "c6dd58727096a4a78d03cbcdf625eaf5d51ee6c2c53035ccdd1a4d78cc622d27",
+              "content": {
+                "cameras": {
+                  "face": {
+                    "serial": "CAM-0001",
+                    "fps": 30
+                  },
+                  "body": {
+                    "serial": "CAM-0002",
+                    "fps": 30
+                  }
+                }
+              }
             }
           }
         }
-      }
+      ]
     }
   },
   "boxes": {
@@ -425,52 +432,59 @@
       "line": 13,
       "file": "machines/machine-b.yaml"
     },
-    "/devices/cams-1/backend": {
+    "/devices/cams-1/groups/0/backend": {
       "level": "machine",
       "origin": "machines/machine-b.yaml",
-      "key": "/machines/machine-b/devices/cams-1/backend",
+      "key": "/machines/machine-b/devices/cams-1/groups/0/backend",
       "line": 24,
       "file": "machines/machine-b.yaml"
     },
-    "/devices/cams-1/config/content/cameras/body/fps": {
+    "/devices/cams-1/groups/0/name": {
+      "level": "machine",
+      "origin": "machines/machine-b.yaml",
+      "key": "/machines/machine-b/devices/cams-1/groups/0/name",
+      "line": 24,
+      "file": "machines/machine-b.yaml"
+    },
+    "/devices/cams-1/groups/0/settings/config/content/cameras/body/fps": {
       "level": "machine",
       "origin": "device_configs/cameras/setup-c.cameras.yaml",
       "key": "/cameras/body/fps",
       "line": null,
       "file": "device_configs/cameras/setup-c.cameras.yaml"
     },
-    "/devices/cams-1/config/content/cameras/body/serial": {
+    "/devices/cams-1/groups/0/settings/config/content/cameras/body/serial": {
       "level": "machine",
       "origin": "device_configs/cameras/setup-c.cameras.yaml",
       "key": "/cameras/body/serial",
       "line": null,
       "file": "device_configs/cameras/setup-c.cameras.yaml"
     },
-    "/devices/cams-1/config/content/cameras/face/fps": {
+    "/devices/cams-1/groups/0/settings/config/content/cameras/face/fps": {
       "level": "machine",
       "origin": "device_configs/cameras/setup-c.cameras.yaml",
       "key": "/cameras/face/fps",
       "line": null,
       "file": "device_configs/cameras/setup-c.cameras.yaml"
     },
-    "/devices/cams-1/config/content/cameras/face/serial": {
+    "/devices/cams-1/groups/0/settings/config/content/cameras/face/serial": {
       "level": "machine",
       "origin": "device_configs/cameras/setup-c.cameras.yaml",
       "key": "/cameras/face/serial",
       "line": null,
       "file": "device_configs/cameras/setup-c.cameras.yaml"
     },
-    "/devices/cams-1/config/content_sha256": {
+    "/devices/cams-1/groups/0/settings/config/content_sha256": {
       "level": null,
       "origin": null,
       "key": null,
       "line": null,
       "file": null
     },
-    "/devices/cams-1/config/file": {
+    "/devices/cams-1/groups/0/settings/config/file": {
       "level": "machine",
       "origin": "machines/machine-b.yaml",
-      "key": "/machines/machine-b/devices/cams-1/config",
+      "key": "/machines/machine-b/devices/cams-1/groups/0/settings/config",
       "line": 24,
       "file": "machines/machine-b.yaml"
     },
@@ -1068,5 +1082,5 @@
     "task-package": "1.0.0"
   },
   "defaults_sha256": "f4c85011b134cee4f0196d67c77dc3e8e7fcf2ccf97320ff18900b46620cce21",
-  "payload_sha256": "2973fb8ab44c1fd42d5e401f072ca450cddb34b0a356b6ae9b6b8dbc1122ae8c"
+  "payload_sha256": "ed2622fcc399b9f817ef8552d957a41664e0a86d07020eb0e4e160467be34793"
 }

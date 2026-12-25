@@ -15,9 +15,10 @@ A document has five sections, each a collection keyed by name:
 - ``subjects``: identity, settings, and ``state`` (machine-written), keyed by the
   subject id.
 
-Authored files are strict: unknown keys are refused everywhere except in a device's
-type-specific fields (which differ per device type and plugin) and in a subject's
-identity, so a typo fails instead of being ignored. Settings follow one envelope at
+Authored files are strict: unknown keys are refused everywhere except in a subject's
+identity, so a typo fails instead of being ignored. Each device type has its own
+model; a camera group's backend ``settings`` and a machine's ``services`` are opaque
+here and validated by the installed claimant (:mod:`murineshiftwork.config.claims`). Settings follow one envelope at
 every level (:mod:`murineshiftwork.config.settings`): core keys typed, task keys under
 ``tasks.<task>``, procedure keys under ``procedures.<name>``, and each key settable
 only at the levels the envelope allows.
@@ -42,6 +43,7 @@ from pydantic import (
     BeforeValidator,
     ConfigDict,
     Field,
+    NonNegativeInt,
     PositiveInt,
     field_validator,
     model_validator,
@@ -141,21 +143,109 @@ class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
-class Device(BaseModel):
-    """A device on a machine, identified by its ``type``.
-
-    Fields beyond these depend on the device type and its plugin, and are kept as
-    given (``model_extra``). ``port`` names the device directly (``COM1``);
+class _DeviceBase(_Strict):
+    """Fields every device has. ``port`` names the device directly (``COM1``);
     ``port_by_path`` names a stable bus path that the executing host turns into a
-    device node.
-    """
-
-    model_config = ConfigDict(extra="allow")
+    device node."""
 
     id: Annotated[str, _id_field("device")] | None = None
-    type: DeviceType
     port: str | None = None
     port_by_path: str | None = None
+
+
+class Bpod(_DeviceBase):
+    """A Bpod state machine."""
+
+    type: Literal["bpod"]
+
+
+class PulsePal(_DeviceBase):
+    """A PulsePal stimulator; which outputs a box wires is a box fact."""
+
+    type: Literal["pulsepal"]
+
+
+class StageAxis(_Strict):
+    """One motor axis of a stage tower."""
+
+    id: int
+    operating_mode: str | None = None
+    position_min: int | None = None
+    position_max: int | None = None
+    velocity_max: int | None = None
+
+
+class StageTower(_DeviceBase):
+    """A motorised stage: its axes and named positions (axis to raw position)."""
+
+    type: Literal["stage_tower"]
+    axes: dict[str, StageAxis] = Field(default_factory=dict)
+    known_positions: dict[str, dict[str, dict[str, int]]] = Field(default_factory=dict)
+
+
+class Scale(_DeviceBase):
+    """A scale; ``scale_type`` selects the driver."""
+
+    type: Literal["scale"]
+    scale_type: str | None = None
+
+
+class Sound(_DeviceBase):
+    """A sound card, named as the host's audio system knows it."""
+
+    type: Literal["sound"]
+    device: str | None = None
+    calibration: dict[str, Any] | None = None
+
+
+class CameraUnit(_Strict):
+    """One camera of a group; ``name`` is unique across every group of a device."""
+
+    name: str
+    hw_id: str | None = None
+    index: NonNegativeInt | None = None
+
+
+class CameraGroup(_Strict):
+    """Cameras recorded by one backend.
+
+    ``settings`` belong to the backend: its claim on
+    ``devices.*[type=cameras].groups.*[backend=<name>].settings`` validates them
+    and names their file fields. ``record: always`` starts the group in every run,
+    ``with_video`` only when the run records video.
+    """
+
+    name: str
+    backend: str
+    role: str | None = None
+    record: Literal["with_video", "always"] = "with_video"
+    units: list[CameraUnit] = Field(default_factory=list)
+    settings: dict[str, Any] = Field(default_factory=dict)
+
+
+class Cameras(_DeviceBase):
+    """The camera groups a setup records, one per backend."""
+
+    type: Literal["cameras"]
+    groups: list[CameraGroup] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _unique_names(self) -> Cameras:
+        for what, names in (
+            ("group", [g.name for g in self.groups]),
+            ("camera", [u.name for g in self.groups for u in g.units]),
+        ):
+            twice = sorted({n for n in names if names.count(n) > 1})
+            if twice:
+                raise ValueError(f"{what} names used twice: {twice}")
+        return self
+
+
+Device = Annotated[
+    Bpod | PulsePal | StageTower | Scale | Sound | Cameras,
+    Field(discriminator="type"),
+]
+"""A device on a machine, typed by its ``type``; every field is closed."""
 
 
 class Valve(_Strict):

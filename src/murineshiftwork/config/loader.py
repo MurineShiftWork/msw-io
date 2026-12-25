@@ -39,8 +39,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from msw_plugin_api.sections import ClaimSet
 from pydantic import ValidationError
 
+from murineshiftwork.config.claims import ClaimFinding, check_document, claim_set
 from murineshiftwork.config.errors import (
     ConfigError,
     ConfigValidationError,
@@ -84,6 +86,10 @@ class LoadedConfig:
         events: every set, inherit and clear of the merge, in merge order.
         lines: ``(file label, key path)`` to the 1-based line of that key in
             that file, for files read from disk.
+        claims: the claims the tree was checked with; resolve takes file fields
+            and run-time checks from the same set.
+        warnings: sections no installed package claims, and unusable claim
+            entry points; reported, not refused.
     """
 
     document: ConfigDocument
@@ -94,6 +100,8 @@ class LoadedConfig:
     history: History[str] = field(default_factory=dict)
     events: list[MergeEvent[str]] = field(default_factory=list)
     lines: dict[tuple[str, KeyPath], int] = field(default_factory=dict)
+    claims: ClaimSet = field(default_factory=ClaimSet)
+    warnings: list[ClaimFinding] = field(default_factory=list)
 
     def line(self, label: str | None, path: KeyPath) -> int | None:
         """Return the line where ``label`` wrote ``path``, or the nearest key above
@@ -146,6 +154,7 @@ def merge_fragments(
     root: Path | None = None,
     source: RunSource | None = None,
     lines: Mapping[str, Mapping[KeyPath, int]] | None = None,
+    claims: ClaimSet | None = None,
 ) -> LoadedConfig:
     """Merge already-parsed fragments in order, the last one winning per key path.
 
@@ -154,14 +163,17 @@ def merge_fragments(
         lines: per source label, the line of each key path in that fragment.
         root: config root recorded on the result, for inlining referenced files.
         source: where the fragments came from, recorded on the result.
+        claims: claims to check plugin sections with; the installed plugins'
+            plus core's when not given (:func:`~murineshiftwork.config.claims.claim_set`).
 
     Raises:
         SchemaVersionError: when any fragment is not schema version 3; nothing is
             merged in that case.
         ConfigError: for a fragment that is not a mapping, has unknown sections,
             or holds a value with no JSON form.
-        ConfigValidationError: when the merged document does not validate; the
-            message names the file of each offending value.
+        ConfigValidationError: when the merged document does not validate, or a
+            claimed section fails its claimant or two claimants overlap on it;
+            the message names the file of each offending value.
     """
     checked = [(label, check_fragment(frag, label)) for label, frag in fragments]
     raw: dict[str, Any] = {}
@@ -180,6 +192,16 @@ def merge_fragments(
         document = ConfigDocument.model_validate(raw)
     except ValidationError as exc:
         raise ConfigValidationError(_describe(exc, sources)) from exc
+    claims = claim_set(claims)
+    findings = check_document(raw, claims)
+    errors = [f for f in findings if f.severity == "error"]
+    if errors:
+        raise ConfigValidationError(
+            "\n".join(
+                [f"config does not validate ({len(errors)} errors):"]
+                + [f"  {f}{_in_files(sources, f.where)}" for f in errors]
+            )
+        )
     return LoadedConfig(
         document=document,
         sources=sources,
@@ -193,7 +215,21 @@ def merge_fragments(
             for label, by_path in (lines or {}).items()
             for path, line in by_path.items()
         },
+        claims=claims,
+        warnings=[f for f in findings if f.severity == "warning"],
     )
+
+
+def _in_files(sources: Mapping[KeyPath, str], where: str) -> str:
+    keys = tuple(where.split("."))
+    files = sorted(
+        {
+            label
+            for path, label in sources.items()
+            if path[: len(keys)] == keys or keys[: len(path)] == path
+        }
+    )
+    return f" (in {', '.join(files)})" if files else ""
 
 
 def _describe(exc: ValidationError, sources: Mapping[KeyPath, str]) -> str:
@@ -251,6 +287,7 @@ def load_config(
     extra_files: Sequence[str | Path] = (),
     *,
     source: RunSource | None = None,
+    claims: ClaimSet | None = None,
 ) -> LoadedConfig:
     """Load a config tree and extra files into one document.
 
@@ -261,6 +298,7 @@ def load_config(
             files). The host file is not one of them.
         source: where the tree comes from (kind, id, revision, dirty); the
             loader never inspects version control itself.
+        claims: as for :func:`merge_fragments`.
 
     Raises:
         ConfigSyntaxError: when a file is not valid strict YAML.
@@ -282,4 +320,6 @@ def load_config(
     for label, path in labelled:
         data, lines[label] = load_yaml_lines(path.read_text(encoding="utf-8"), label)
         fragments.append((label, data))
-    return merge_fragments(fragments, root=root, source=source, lines=lines)
+    return merge_fragments(
+        fragments, root=root, source=source, lines=lines, claims=claims
+    )

@@ -60,8 +60,8 @@
   "devices": {
     "bpod-a": {
       "id": "dev-a0000011",
-      "type": "bpod",
-      "port": "COM1"
+      "port": "COM1",
+      "type": "bpod"
     },
     "speaker-a": {
       "id": "dev-a0000021",

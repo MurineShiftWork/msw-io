@@ -43,7 +43,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict
 
 from murineshiftwork.config.errors import ConfigError
 from murineshiftwork.config.frozen import FrozenDict, freeze
-from murineshiftwork.config.merge import iter_leaves, to_pointer
+from murineshiftwork.config.merge import KeyPath, iter_leaves, to_pointer
 from murineshiftwork.config.run import Level, ResolvedRun, Source
 
 OriginKind = Literal["package", "model", "config", "request", "resolver"]
@@ -180,11 +180,34 @@ class Provenance(Mapping[str, LeafProvenance]):
         return cls({k: LeafProvenance.model_validate(v) for k, v in data.items()})
 
 
+def iter_payload_leaves(
+    value: Any, path: KeyPath = ()
+) -> Iterator[tuple[KeyPath, Any]]:
+    """Yield the leaves of a payload, as :func:`iter_leaves` but stepping into a
+    device's lists of mappings (a camera's groups and units), keyed by index.
+
+    A device list is written in one file and replaced whole, so each item's keys
+    trace to that file; an inlined file inside a group keeps its own provenance.
+    Settings lists stay single leaves, as they merge.
+    """
+    for leaf, item in iter_leaves(value, path):
+        if (
+            leaf[:1] == ("devices",)
+            and isinstance(item, list)
+            and item
+            and all(isinstance(x, Mapping) for x in item)
+        ):
+            for i, sub in enumerate(item):
+                yield from iter_payload_leaves(sub, (*leaf, str(i)))
+        else:
+            yield leaf, item
+
+
 def payload_leaves(run: ResolvedRun) -> dict[str, Any]:
     """Return JSON pointer to value for every leaf of ``run`` as JSON data, leaving
     out ``provenance`` itself."""
     data = run.model_dump(mode="json", exclude={"provenance"})
-    return {to_pointer(path): value for path, value in iter_leaves(data)}
+    return {to_pointer(path): value for path, value in iter_payload_leaves(data)}
 
 
 class Resolution:

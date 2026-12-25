@@ -21,10 +21,10 @@ machines:
         known_positions: {back: {y: {position_raw: 850}}}
       scale-1:    {type: scale, port_by_path: pci-0000-usb-0:1.4:1.0}
       speaker-1:  {type: sound, device: speaker_1}
-      cams-1:     {type: cameras, backend: rce, config: device_configs/cameras/setup-c.cameras.yaml}
+      cams-1:     {type: cameras, groups: [{name: rce, backend: rce, settings: {config: device_configs/cameras/setup-c.cameras.yaml}}]}
       bpod-2:     {type: bpod, port_by_path: pci-0000-usb-0:2.1:1.0}
       speaker-2:  {type: sound, device: speaker_2}
-      cams-2:     {type: cameras, backend: rce, config: device_configs/cameras/setup-d.cameras.yaml}
+      cams-2:     {type: cameras, groups: [{name: rce, backend: rce, settings: {config: device_configs/cameras/setup-d.cameras.yaml}}]}
     boxes:
       box-c:
         id: box-b0000001
