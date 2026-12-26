@@ -25,6 +25,7 @@ from pathlib import Path
 
 import yaml
 
+from murineshiftwork.io.text import read_text
 from murineshiftwork.namespace.manifest import (
     ACQUISITION_STATUSES,
     ACQUISITION_STATUSES_ENDED_OK,
@@ -147,7 +148,7 @@ def _manifest_index(container: Path) -> dict[str, dict]:
         p = container / "acquisition_manifest.yaml"
         if not p.exists():
             return {}
-        data = yaml.safe_load(p.read_text()) or {}
+        data = yaml.safe_load(read_text(p)) or {}
         entries = data.get("acquisitions") or data.get("sessions") or []
     out: dict[str, dict] = {}
     for e in entries:

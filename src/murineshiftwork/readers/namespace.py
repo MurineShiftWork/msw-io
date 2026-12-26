@@ -1,6 +1,7 @@
 import logging
 from pathlib import Path
 
+from murineshiftwork.io.text import read_text
 from murineshiftwork.namespace.manifest_merge import (
     is_session_manifest_name,
     read_session_manifest_data,
@@ -135,7 +136,7 @@ def _read_namespace_version_from_metadata(session_dir: Path) -> str | None:
 
     for f in session_dir.glob("*.msw.session.yaml"):
         try:
-            payload = yaml.safe_load(f.read_text()) or {}
+            payload = yaml.safe_load(read_text(f)) or {}
         except Exception:
             continue
         ver = (payload.get("process") or {}).get("namespace_version")
@@ -144,7 +145,7 @@ def _read_namespace_version_from_metadata(session_dir: Path) -> str | None:
     p = session_dir / "acquisition_manifest.yaml"
     if p.exists():
         try:
-            ver = (yaml.safe_load(p.read_text()) or {}).get("msw_namespace_version")
+            ver = (yaml.safe_load(read_text(p)) or {}).get("msw_namespace_version")
         except Exception:
             ver = None
         if ver:

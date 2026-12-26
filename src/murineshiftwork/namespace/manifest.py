@@ -18,6 +18,7 @@ from typing import Any
 import yaml
 
 from murineshiftwork.components.status import ENDED_OK, STATUSES
+from murineshiftwork.io.text import read_text
 
 
 def _now_iso() -> str:
@@ -32,7 +33,7 @@ def _namespace_version() -> str:
 
 
 def _read_yaml(path: Path) -> dict:
-    return yaml.safe_load(path.read_text()) or {}
+    return yaml.safe_load(read_text(path)) or {}
 
 
 class _ManifestDumper(yaml.SafeDumper):
@@ -54,7 +55,7 @@ _ManifestDumper.add_representer(
 def _write_yaml(path: Path, data: dict) -> None:
     tmp = path.with_suffix(".yaml.tmp")
     try:
-        with tmp.open("w") as f:
+        with tmp.open("w", encoding="utf-8", newline="\n") as f:
             yaml.dump(
                 data,
                 f,
