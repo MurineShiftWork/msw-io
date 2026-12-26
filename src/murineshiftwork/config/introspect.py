@@ -63,7 +63,7 @@ from murineshiftwork.config.settings import (
     SettingsEnvelope,
     allowed_levels,
 )
-from murineshiftwork.config.strict_yaml import load_yaml_lines
+from murineshiftwork.config.strict_yaml import load_yaml_lines, read_config_text
 
 Severity = Literal["error", "warning"]
 
@@ -129,9 +129,7 @@ def load_tree(
     lines: dict[str, dict[KeyPath, int]] = {}
     for label, path in labelled:
         try:
-            data, lines[label] = load_yaml_lines(
-                path.read_text(encoding="utf-8"), label
-            )
+            data, lines[label] = load_yaml_lines(read_config_text(path, label), label)
             check_fragment(data, label)
         except ConfigSyntaxError as exc:
             issues.append(Issue("error", "syntax", "", _strip(exc, label), label))

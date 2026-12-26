@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import math
 import re
+from pathlib import Path
 from typing import Any
 
 import yaml
@@ -222,3 +223,29 @@ def load_yaml_lines(text: str, label: str) -> tuple[Any, dict[tuple[str, ...], i
 
     walk(node, ())
     return data, lines
+
+
+def _encoding_hint(data: bytes) -> str:
+    if data[:2] in (b"\xff\xfe", b"\xfe\xff") or b"\x00" in data[:64]:
+        return "looks like UTF-16; save it as UTF-8"
+    return "save it as UTF-8"
+
+
+def read_config_text(path: str | Path, label: str | None = None) -> str:
+    """Return the text of a config file, which must be UTF-8 (a BOM is dropped).
+
+    Raises:
+        ConfigSyntaxError: when the file is not UTF-8, naming the file and, for a
+            UTF-16 file (as PowerShell 5 writes with ``>``), saying so.
+    """
+    path = Path(path)
+    data = path.read_bytes()
+    if data[:2] in (b"\xff\xfe", b"\xfe\xff") or b"\x00" in data:
+        # UTF-16 ASCII would decode as UTF-8 full of NULs
+        raise ConfigSyntaxError(f"{label or path}: not UTF-8; {_encoding_hint(data)}")
+    try:
+        return data.decode("utf-8-sig")
+    except UnicodeDecodeError as exc:
+        raise ConfigSyntaxError(
+            f"{label or path}: not UTF-8 (byte {exc.start}); {_encoding_hint(data)}"
+        ) from None

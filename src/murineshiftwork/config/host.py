@@ -30,7 +30,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 
 from murineshiftwork.config.errors import ConfigError, SchemaVersionError
 from murineshiftwork.config.models import SECTIONS
-from murineshiftwork.config.strict_yaml import load_yaml
+from murineshiftwork.config.strict_yaml import load_yaml, read_config_text
 
 HOST_SCHEMA_VERSION = 3
 
@@ -129,7 +129,7 @@ def load_host_file(path: str | Path | None = None) -> HostFile:
         path = location.path
     path = Path(path)
     try:
-        text = path.read_text(encoding="utf-8-sig")
+        text = read_config_text(path)
     except OSError as exc:
         raise HostFileError(f"cannot read host file {path}: {exc}") from exc
     return parse_host_file(load_yaml(text, str(path)), str(path))

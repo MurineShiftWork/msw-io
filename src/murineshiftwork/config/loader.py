@@ -58,7 +58,7 @@ from murineshiftwork.config.merge import (
 from murineshiftwork.config.models import SCHEMA_VERSION, SECTIONS, ConfigDocument
 from murineshiftwork.config.run import RunSource
 from murineshiftwork.config.settings import level_problem_keys
-from murineshiftwork.config.strict_yaml import load_yaml_lines
+from murineshiftwork.config.strict_yaml import load_yaml_lines, read_config_text
 
 FRAGMENT_SUFFIXES = (".yaml", ".yml")
 HOST_FILE_KEYS = frozenset({"machine", "server", "secrets", "policy", "paths"})
@@ -418,7 +418,7 @@ def load_config(
     fragments = []
     lines: dict[str, dict[KeyPath, int]] = {}
     for label, path in labelled:
-        data, lines[label] = load_yaml_lines(path.read_text(encoding="utf-8"), label)
+        data, lines[label] = load_yaml_lines(read_config_text(path, label), label)
         fragments.append((label, data))
     return merge_fragments(
         fragments, root=root, source=source, lines=lines, claims=claims
