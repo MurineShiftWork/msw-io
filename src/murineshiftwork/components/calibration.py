@@ -12,6 +12,8 @@ takes.
 
 from __future__ import annotations
 
+import hashlib
+import json
 from typing import Final, Literal, Self
 
 from pydantic import AwareDatetime, Field, model_validator
@@ -49,11 +51,15 @@ class ValveFit(Component):
         coefficients: fitted coefficients by name, when stored; they can always be
             recomputed from the points.
         r2: coefficient of determination of the fit, when stored.
+        points_sha256: :func:`points_sha256` of the points the coefficients were
+            fitted to; stored with them, so a calibration whose points changed
+            after the fit is refused instead of using a curve for other points.
     """
 
     model: FitModel = "exponential"
     coefficients: dict[str, float] | None = None
     r2: float | None = Field(default=None, le=1)
+    points_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
 
     @model_validator(mode="after")
     def _coefficient_names(self) -> Self:
@@ -63,7 +69,19 @@ class ValveFit(Component):
                 f"{self.model} fit takes coefficients {sorted(expected)}, "
                 f"got {sorted(self.coefficients)}"
             )
+        if (self.coefficients is None) != (self.points_sha256 is None):
+            raise ValueError(
+                "coefficients and points_sha256 are stored together: the hash names "
+                "the points the coefficients were fitted to"
+            )
         return self
+
+
+def points_sha256(points: list[CalibrationPoint]) -> str:
+    """sha256 of the points as ``[[open_s, volume_ul], ...]`` JSON, in their order."""
+    pairs = [[float(p.open_s), float(p.volume_ul)] for p in points]
+    text = json.dumps(pairs, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(text.encode()).hexdigest()
 
 
 class CalibrationProvenance(Component):
@@ -98,6 +116,16 @@ class ValveCalibration(Component):
     points: list[CalibrationPoint] = Field(min_length=1)
     fit: ValveFit = Field(default_factory=ValveFit)
     provenance: CalibrationProvenance
+
+    @model_validator(mode="after")
+    def _fit_matches_points(self) -> Self:
+        stored = self.fit.points_sha256
+        if stored is not None and stored != points_sha256(self.points):
+            raise ValueError(
+                "the points changed after the fit was stored (fit.points_sha256 does "
+                "not match them); refit the calibration"
+            )
+        return self
 
     def pairs(self) -> list[list[float]]:
         """Return the points as ``[open_s, volume_ul]`` lists."""

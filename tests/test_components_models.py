@@ -28,6 +28,7 @@ from murineshiftwork.components import (
     is_status,
     unit_mismatches,
 )
+from murineshiftwork.components.calibration import points_sha256
 from murineshiftwork.namespace.manifest import (
     ACQUISITION_STATUSES,
     ACQUISITION_STATUSES_ENDED_OK,
@@ -47,7 +48,12 @@ SAMPLES: dict[type[BaseModel], dict] = {
         "port": 3,
     },
     CalibrationPoint: {"open_s": 0.02, "volume_ul": 1.4},
-    ValveFit: {"model": "linear", "coefficients": {"a": 60.0, "b": 0.1}, "r2": 0.99},
+    ValveFit: {
+        "model": "linear",
+        "coefficients": {"a": 60.0, "b": 0.1},
+        "r2": 0.99,
+        "points_sha256": "0" * 64,
+    },
     CalibrationProvenance: {"source": "procedure", "run_id": "r1", "operator": "op"},
     ValveCalibration: {
         "substance": "water",
@@ -227,6 +233,15 @@ def test_calibration_from_pairs_refuses_bad_pairs(bad):
         {"points": [{"open_s": "NaN", "volume_ul": 0.6}]},
         {"fit": {"model": "cubic"}},
         {"fit": {"model": "linear", "coefficients": {"a": 1, "b": 2, "c": 3}}},
+        {"fit": {"model": "linear", "coefficients": {"a": 1, "b": 2}}},
+        {"fit": {"model": "linear", "points_sha256": "0" * 64}},
+        {
+            "fit": {
+                "model": "linear",
+                "coefficients": {"a": 1, "b": 2},
+                "points_sha256": "0" * 64,
+            }
+        },
         {"fit": {"model": "linear", "r2": 1.5}},
         {"provenance": {"source": "guessed"}},
     ],
@@ -234,6 +249,27 @@ def test_calibration_from_pairs_refuses_bad_pairs(bad):
 def test_calibration_refusals(change):
     with pytest.raises(ValidationError):
         ValveCalibration.model_validate({**SAMPLES[ValveCalibration], **change})
+
+
+def test_a_stored_fit_names_its_points():
+    cal = ValveCalibration.model_validate(SAMPLES[ValveCalibration])
+    fit = {
+        "model": "linear",
+        "coefficients": {"a": 80.0, "b": -0.2},
+        "points_sha256": points_sha256(cal.points),
+    }
+    fitted = ValveCalibration.model_validate({**SAMPLES[ValveCalibration], "fit": fit})
+    assert fitted.fit.points_sha256 == points_sha256(fitted.points)
+    moved = [{"open_s": 0.01, "volume_ul": 0.7}, {"open_s": 0.03, "volume_ul": 2}]
+    with pytest.raises(ValidationError, match="points changed after the fit"):
+        ValveCalibration.model_validate(
+            {**SAMPLES[ValveCalibration], "fit": fit, "points": moved}
+        )
+    # the spelling of a number does not change the hash
+    spelled = [{"open_s": 1e-2, "volume_ul": 0.6}, {"open_s": 0.03, "volume_ul": 2.0}]
+    ValveCalibration.model_validate(
+        {**SAMPLES[ValveCalibration], "fit": fit, "points": spelled}
+    )
 
 
 # --- statuses ---------------------------------------------------------------------
