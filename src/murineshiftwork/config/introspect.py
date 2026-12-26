@@ -438,8 +438,18 @@ def _row(
         levels=levels,
         claimant=who,
         description=str(spec.get("description", "")).split("\n")[0],
-        enum=tuple(spec.get("enum", ())),
+        enum=_enum_of(spec),
     )
+
+
+def _enum_of(spec: Mapping[str, Any]) -> tuple[Any, ...]:
+    """The allowed values; for "one value or a list of them", the single value's."""
+    if "enum" in spec:
+        return tuple(spec["enum"])
+    for option in spec.get("anyOf", ()):
+        if "enum" in option:
+            return tuple(option["enum"])
+    return ()
 
 
 def _walk(
