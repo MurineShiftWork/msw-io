@@ -109,7 +109,7 @@ from murineshiftwork.config.run import (
     TaskRef,
 )
 from murineshiftwork.config.settings import level_problems
-from murineshiftwork.config.strict_yaml import load_yaml
+from murineshiftwork.config.strict_yaml import load_yaml, read_config_text
 
 ReferenceLoader = Callable[[str], Any]
 """Hook that returns the parsed content of a file referenced from the config."""
@@ -177,7 +177,7 @@ def file_reference_loader(root: str | Path) -> ReferenceLoader:
             raise UnresolvedReferenceError(
                 f"file reference {reference!r} is not a file"
             )
-        text = path.read_text(encoding="utf-8")
+        text = read_config_text(path, reference)
         if path.suffix.lower() == ".json":
             return _strict_json(text, reference)
         return load_yaml(text, reference)
