@@ -26,6 +26,7 @@ from pydantic import (
     NonNegativeFloat,
     PositiveFloat,
     PositiveInt,
+    StrictBool,
     ValidationError,
     field_validator,
 )
@@ -92,7 +93,8 @@ class HookSettings(BaseModel):
     model_config = ConfigDict(extra="allow")
 
     phase: HookPhase | list[HookPhase] | None = None
-    enabled: bool | None = None
+    enabled: StrictBool | None = None
+    """``true`` or ``false`` only: ``"false"``, ``"no"`` or ``0`` are refused, not read as on."""
 
     @field_validator("phase")
     @classmethod

@@ -87,6 +87,13 @@ def test_a_hook_runs_in_one_phase_or_a_list_of_them():
             check_envelope({"hooks": {"lw": {"phase": bad}}})
 
 
+@pytest.mark.parametrize("value", ["false", "no", 0, 1, "true"])
+def test_a_hook_is_switched_by_a_boolean_only(value):
+    with pytest.raises(ValueError, match=r"hooks\.lw\.enabled"):
+        check_envelope({"hooks": {"lw": {"enabled": value}}})
+    check_envelope({"hooks": {"lw": {"enabled": False}}})
+
+
 def test_allowed_levels_take_the_longest_listed_path():
     assert "subject" in allowed_levels(("cameras", "record", "cameras"))
     assert "subject" not in allowed_levels(("cameras", "failure"))
