@@ -57,7 +57,7 @@ from murineshiftwork.config.provenance import (
 )
 from murineshiftwork.config.request import RunRequest
 from murineshiftwork.config.resolve import resolve
-from murineshiftwork.config.run import RunSource
+from murineshiftwork.config.run import ResolvedRun, RunSource
 from murineshiftwork.config.settings import (
     HOOK_ENABLED_LEVELS,
     SettingsEnvelope,
@@ -564,3 +564,88 @@ def _note(origin: Any) -> str:
     where = data.get("file") or data.get("origin") or data.get("kind")
     line = data.get("line")
     return f"{data.get('level')} {where}{f':{line}' if line else ''}"
+
+
+# --- what an edit changes -----------------------------------------------------------
+
+DiffStatus = Literal["same", "changed", "now-refused", "now-resolves", "refused"]
+_NOT_COMPARED = frozenset({"/payload_sha256"})
+
+
+@dataclass(frozen=True)
+class LeafChange:
+    """One leaf of a run that an edit changed; ``None`` on a side without it."""
+
+    pointer: str
+    before: Any
+    after: Any
+
+
+@dataclass(frozen=True)
+class RunDiff:
+    """One run before and after an edit.
+
+    Attributes:
+        request: the run, described (kind, setup, subject, task, mode ...).
+        status: ``same``; ``changed`` (see ``changes``); ``now-refused`` or
+            ``now-resolves`` when the edit broke or fixed it; ``refused`` on both
+            sides.
+        changes: the leaves that differ, by pointer.
+        error: the refusal, on the side that refused.
+    """
+
+    request: str
+    status: DiffStatus
+    changes: tuple[LeafChange, ...] = ()
+    error: str = ""
+
+
+def diff_runs(
+    requests: Iterable[RunRequest],
+    before: Any,
+    after: Any,
+) -> list[RunDiff]:
+    """Resolve each request with ``before`` and ``after`` and compare the runs.
+
+    ``before`` and ``after`` are either loaded configs (resolved with defaults) or
+    callables ``request -> ResolvedRun`` that may raise
+    :class:`~murineshiftwork.config.errors.ConfigError` (the CLI passes callables
+    that add the task packages' defaults). Run ids are taken from the request, so
+    two resolutions of one request differ only where the configs do.
+    """
+    out = []
+    for request in requests:
+        runs: list[ResolvedRun | None] = []
+        errors: list[str] = []
+        for side in (before, after):
+            try:
+                run = side(request) if callable(side) else resolve(side, request).run
+            except ConfigError as exc:
+                runs.append(None)
+                errors.append(str(exc))
+            else:
+                runs.append(run)
+                errors.append("")
+        name = _describe(request)
+        first, second = runs
+        if first is None and second is None:
+            out.append(RunDiff(name, "refused", error=errors[1]))
+        elif first is None:
+            out.append(RunDiff(name, "now-resolves", error=errors[0]))
+        elif second is None:
+            out.append(RunDiff(name, "now-refused", error=errors[1]))
+        else:
+            changes = _leaf_changes(payload_leaves(first), payload_leaves(second))
+            out.append(RunDiff(name, "changed" if changes else "same", changes))
+    return out
+
+
+def _leaf_changes(a: Mapping[str, Any], b: Mapping[str, Any]) -> tuple[LeafChange, ...]:
+    return tuple(
+        LeafChange(key, a.get(key), b.get(key))
+        for key in sorted((set(a) | set(b)) - _NOT_COMPARED)
+        if a.get(key, _MISSING) != b.get(key, _MISSING)
+    )
+
+
+_MISSING = object()
