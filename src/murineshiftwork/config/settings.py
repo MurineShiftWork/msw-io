@@ -38,9 +38,10 @@ SettingsLevel = Literal[
 
 
 class _Partial(BaseModel):
-    """A settings block: every field optional, unknown keys refused."""
+    """A settings block: every field optional, unknown keys refused, no type
+    coercion (a quoted ``"7"`` is a string, not a number)."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", strict=True)
 
 
 class BarcodeSettings(_Partial):

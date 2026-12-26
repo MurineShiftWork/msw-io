@@ -205,7 +205,7 @@ def merge_fragments(
     except ValidationError as exc:
         raise ConfigValidationError(_describe(exc, sources)) from exc
     claims = claim_set(claims)
-    findings = check_document(raw, claims)
+    findings = check_document(raw, claims) + setup_findings(raw)
     errors = [f for f in findings if f.severity == "error"]
     if errors:
         raise ConfigValidationError(
@@ -307,6 +307,43 @@ def level_issues(
                 sources, lambda f, k: ((lines or {}).get(f) or {}).get(k), path
             )
             out.append((path, f"{'.'.join(at[:2])}: {message}", file, line))
+    return out
+
+
+def setup_findings(raw: Mapping[str, Any]) -> list[ClaimFinding]:
+    """A setup whose machine, or an entity it uses, is not defined.
+
+    A warning, not an error: all rigs share one tree, so one broken setup must not
+    stop the others; resolving that setup refuses it.
+    """
+    machines = raw.get("machines") or {}
+    out = []
+    for name, setup in (raw.get("setups") or {}).items():
+        if not isinstance(setup, Mapping):
+            continue
+        machine = machines.get(setup.get("machine"))
+        if not isinstance(machine, Mapping):
+            out.append(
+                ClaimFinding(
+                    "warning",
+                    f"setups.{name}.machine",
+                    f"machine {setup.get('machine')!r} is not defined",
+                    "unknown-entity",
+                )
+            )
+            continue
+        entities = set(machine.get("devices") or {}) | set(machine.get("boxes") or {})
+        for role, entity in (setup.get("uses") or {}).items():
+            if entity not in entities:
+                out.append(
+                    ClaimFinding(
+                        "warning",
+                        f"setups.{name}.uses.{role}",
+                        f"uses {entity!r}, which machine {setup.get('machine')!r} "
+                        "does not have",
+                        "unknown-entity",
+                    )
+                )
     return out
 
 

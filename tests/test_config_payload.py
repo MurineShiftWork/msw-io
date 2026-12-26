@@ -257,8 +257,11 @@ def test_canonical_json_refuses_values_without_a_form(value):
 
 
 def test_hash_ignores_number_spelling(config):
-    a = run_of(config, "setup-a", S1, "task_a", overrides={"barcode": {"bits": 3}})
-    b = run_of(config, "setup-a", S1, "task_a", overrides={"barcode": {"bits": 3.0}})
+    # a float key: 1 and 1.0 are the same number (an integer key refuses 3.0)
+    a = run_of(config, "setup-a", S1, "task_a", overrides={"barcode": {"tolerance": 1}})
+    b = run_of(
+        config, "setup-a", S1, "task_a", overrides={"barcode": {"tolerance": 1.0}}
+    )
     assert a.payload_sha256 == b.payload_sha256
 
 
