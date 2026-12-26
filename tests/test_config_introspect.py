@@ -146,3 +146,45 @@ def test_template_by_level_and_with_values():
     assert f"/reward/frequency_hz: subject subjects/{S1}.yaml:8" in text
     rows = json.loads(template("settings.cameras", fmt="schema"))
     assert {r["pointer"] for r in rows} >= {"/settings/cameras/failure"}
+
+
+def test_diff_runs_names_the_runs_and_leaves_an_edit_changes(tmp_path):
+    from murineshiftwork.config import load_config
+    from murineshiftwork.config.introspect import diff_runs
+
+    root = _copy(tmp_path)
+    setup = root / "setups" / "setup-c.yaml"
+    setup.write_text(
+        setup.read_text().replace("bit_duration_s: 0.1", "bit_duration_s: 0.2")
+    )
+    machine = root / "machines" / "machine-a.yaml"
+    machine.write_text(machine.read_text().replace("port: COM1", "port: COM7"))
+    requests = [
+        request("setup-c", S2, PS),
+        request("setup-a", S1, "task_a"),
+        request("setup-b", S1, "task_a"),
+        request("setup-a", S2, PS),
+    ]
+    diffs = {
+        d.request.split(" task=")[0]: d
+        for d in diff_runs(requests, load_config(TREE), load_config(root))
+    }
+    c = diffs[f"session setup=setup-c subject={S2}"]
+    assert c.status == "changed"
+    assert [(x.pointer, x.before, x.after) for x in c.changes] == [
+        ("/settings/barcode/bit_duration_s", 0.1, 0.2)
+    ]
+    a = diffs[f"session setup=setup-a subject={S1}"]
+    assert [x.pointer for x in a.changes] == ["/devices/bpod-a/port"]
+    assert diffs[f"session setup=setup-a subject={S2}"].status == "refused"
+
+
+def test_diff_runs_reports_a_run_an_edit_breaks(tmp_path):
+    from murineshiftwork.config import load_config
+    from murineshiftwork.config.introspect import diff_runs
+
+    root = _copy(tmp_path)
+    setup = root / "setups" / "setup-c.yaml"
+    setup.write_text(setup.read_text().replace("cameras: cams-1", "cameras: cams-9"))
+    [d] = diff_runs([request("setup-c", S2, PS)], load_config(TREE), load_config(root))
+    assert d.status == "now-refused" and "cams-9" in d.error
