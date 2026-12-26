@@ -1,0 +1,47 @@
+---
+map_version: 1
+machines:
+  machine-a:
+    os: linux
+    settings: {calibration_policy: {stale_days: 180, fit_model: exponential}}
+    paths:
+      config: /srv/configs
+      bonsai_exe: {host_file: true, from: setups/setup-a.yaml cameras.bonsai_exe}
+    services:
+      openephys: {url: {from: setups/setup-a.yaml open_ephys_url}}
+    devices:
+      bpod-a: {type: bpod, port: COM1, from: setups/setup-a.yaml devices.bpod}
+      stage-a: {type: stage_tower, port_by_path: "pci-0000:00:14.0-usb-0:1:1.0-port0", copy: setups/setup-a.yaml devices.stage}
+      speaker-a: {type: sound, device: Speakers A}
+    boxes:
+      box-a:
+        copy_valves: setups/setup-a.yaml calibrations.bpod_valve
+        calibration_note: a copy of another box's points
+        ports:
+          1: {reward: {modality: liquid, substance: water}}
+          2: {reward: {modality: liquid, substance: water}}
+          3: {punish: {modality: air}}
+        bnc: {1: sync_out}
+  machine-x:
+    os: linux
+setups:
+  setup-a:
+    machine: machine-a
+    uses: {bpod: bpod-a, box: box-a, stage: stage-a, sound: [speaker-a]}
+    settings:
+      barcode: {bit_duration_s: 0.1}
+  setup-x: {machine: machine-x}
+role_maps:
+  task_b:
+    ports: {left: 1, right: 3}
+procedures:
+  flush:
+    requires: [bpod, box]
+    from_task: _flush
+    settings: {open_s: 300.0, cycles: 1}
+    presets:
+      wash: {open_s: 2.0, cycles: 120}
+excluded:
+  setups: [setup-x]
+  machines: [machine-x]
+  subjects: []

@@ -1,0 +1,565 @@
+"""Config document models (schema version 3).
+
+A document has five sections, each a collection keyed by name:
+
+- ``machines``: the entities plugged into one host (``devices``, and ``boxes`` as
+  attached devices with ports, valves and their calibrations), plus ``os``,
+  ``paths``, ``services`` and machine-level ``settings``. Secret definitions are
+  not part of the config: they live in the host file only, and the config names a
+  secret with ``{secret: <name>}``.
+- ``setups``: the machine a setup belongs to and the entity it uses for each role.
+- ``tasks``: the task's code ``version``, the roles it requires, site settings and
+  named ``modes``.
+- ``procedures``: maintenance and calibration procedures (flush, calibrate): the
+  roles each requires, its settings and named ``presets``.
+- ``subjects``: identity, settings, and ``state`` (machine-written), keyed by the
+  subject id.
+
+Authored files are strict: unknown keys are refused everywhere except in a subject's
+identity, so a typo fails instead of being ignored. Each device type has its own
+model; a camera group's backend ``settings`` and a machine's ``services`` are opaque
+here and validated by the installed claimant (:mod:`murineshiftwork.config.claims`). Settings follow one envelope at
+every level (:mod:`murineshiftwork.config.settings`): core keys typed, task keys under
+``tasks.<task>``, procedure keys under ``procedures.<name>``, and each key settable
+only at the levels the envelope allows.
+
+Device types and roles are closed sets: each role a setup fills accepts only certain
+device types (:data:`ROLE_DEVICE_TYPES`), and the ``box`` role takes a box.
+
+Entities and subjects carry an optional generated ``id`` (see
+:mod:`murineshiftwork.config.ids`); ids are unique across the document.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterator, Mapping
+from datetime import date, datetime
+from typing import Annotated, Any, Final, Literal, get_args
+
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    NonNegativeInt,
+    PositiveInt,
+    field_validator,
+    model_validator,
+)
+
+from murineshiftwork.components import RewardLine, ValveCalibration
+from murineshiftwork.config.canonical import sha256_hex
+from murineshiftwork.config.ids import EntityKind, check_entity_id, check_subject_key
+from murineshiftwork.config.settings import check_envelope, level_problems
+
+SCHEMA_VERSION: Final = 3
+"""The config schema version this package reads and writes."""
+
+SECTIONS = ("machines", "setups", "tasks", "procedures", "subjects")
+"""Top-level document sections, in the order a config tree is loaded."""
+
+SCOPED_KEYS: Final = ("tasks", "procedures")
+"""Settings keys that hold one block per task or procedure, kept only for the one
+that runs."""
+
+DeviceType = Literal["bpod", "pulsepal", "stage_tower", "scale", "sound", "cameras"]
+"""The device types a machine can hold."""
+
+DEVICE_TYPES: Final[tuple[str, ...]] = get_args(DeviceType)
+
+Role = Literal["bpod", "pulsepal", "stage", "scale", "sound", "cameras", "box"]
+"""The roles a setup fills and a task requires."""
+
+ROLES: Final[tuple[str, ...]] = get_args(Role)
+
+BOX_ROLE: Final = "box"
+"""The role filled by one of the machine's boxes; every other role takes a device."""
+
+ROLE_DEVICE_TYPES: Final[Mapping[str, frozenset[str]]] = {
+    "bpod": frozenset({"bpod"}),
+    "pulsepal": frozenset({"pulsepal"}),
+    "stage": frozenset({"stage_tower"}),
+    "scale": frozenset({"scale"}),
+    "sound": frozenset({"sound"}),
+    "cameras": frozenset({"cameras"}),
+}
+"""The device types each device role accepts."""
+
+
+def _check_settings(value: dict[str, Any]) -> dict[str, Any]:
+    check_envelope(value)
+    for key in SCOPED_KEYS:
+        blocks = value.get(key)
+        if blocks is None:
+            continue
+        if not isinstance(blocks, dict) or not all(
+            isinstance(v, dict) for v in blocks.values()
+        ):
+            raise ValueError(f"settings.{key} must map names to mappings")
+    return value
+
+
+Settings = Annotated[dict[str, Any], AfterValidator(_check_settings)]
+"""One level's settings, checked against the envelope
+(:class:`~murineshiftwork.config.settings.SettingsEnvelope`) and kept as given: core
+keys typed, task keys under ``tasks.<task>``, procedure keys under
+``procedures.<name>``."""
+
+
+def _iso_timestamp(value: str) -> str:
+    try:
+        if "T" in value or " " in value:
+            datetime.fromisoformat(value)
+        else:
+            date.fromisoformat(value)
+    except ValueError as exc:
+        raise ValueError(f"{value!r} is not an ISO 8601 date or date-time") from exc
+    return value
+
+
+IsoTimestamp = Annotated[str, AfterValidator(_iso_timestamp)]
+"""An ISO 8601 date or date-time, kept as written (dates stay dates)."""
+
+_PLAIN_INT = re.compile(r"^[1-9][0-9]*$")
+
+
+def _port_number(value: Any) -> Any:
+    if isinstance(value, str) and not _PLAIN_INT.match(value):
+        raise ValueError(f"port number {value!r} must be a plain positive integer")
+    return value
+
+
+PortNumber = Annotated[PositiveInt, BeforeValidator(_port_number)]
+"""A box port or valve number: a positive integer written without leading zeros."""
+
+
+def _id_field(kind: EntityKind) -> Any:
+    return AfterValidator(lambda v: check_entity_id(v, kind))
+
+
+class _Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class _DeviceBase(_Strict):
+    """Fields every device has."""
+
+    id: Annotated[str, _id_field("device")] | None = None
+
+
+class _SerialDevice(_DeviceBase):
+    """A device on a serial port: exactly one of ``port``, which names the device
+    directly (``COM1``), or ``port_by_path``, a stable bus path (Linux
+    ``/dev/serial/by-path``) that the executing host turns into a device node."""
+
+    port: str | None = None
+    port_by_path: str | None = None
+
+    @model_validator(mode="after")
+    def _one_port(self) -> _SerialDevice:
+        if (self.port is None) == (self.port_by_path is None):
+            raise ValueError("set exactly one of port or port_by_path")
+        return self
+
+
+class Bpod(_SerialDevice):
+    """A Bpod state machine."""
+
+    type: Literal["bpod"]
+
+
+class PulsePal(_SerialDevice):
+    """A PulsePal stimulator; which outputs a box wires is a box fact."""
+
+    type: Literal["pulsepal"]
+
+
+class StageAxis(_Strict):
+    """One motor axis of a stage tower."""
+
+    id: int
+    operating_mode: str | None = None
+    position_min: int | None = None
+    position_max: int | None = None
+    velocity_max: int | None = None
+
+
+class StageTower(_SerialDevice):
+    """A motorised stage: its axes and named positions (axis to raw position)."""
+
+    type: Literal["stage_tower"]
+    axes: dict[str, StageAxis] = Field(default_factory=dict)
+    known_positions: dict[str, dict[str, dict[str, int]]] = Field(default_factory=dict)
+
+
+class Scale(_SerialDevice):
+    """A scale; ``scale_type`` selects the driver."""
+
+    type: Literal["scale"]
+    scale_type: str | None = None
+
+
+class Sound(_DeviceBase):
+    """A sound card, named as the host's audio system knows it."""
+
+    type: Literal["sound"]
+    device: str | None = None
+    calibration: dict[str, Any] | None = None
+
+
+class CameraUnit(_Strict):
+    """One camera of a group; ``name`` is unique across every group of a device."""
+
+    name: str
+    hw_id: str | None = None
+    index: NonNegativeInt | None = None
+
+
+class CameraGroup(_Strict):
+    """Cameras recorded by one backend.
+
+    ``settings`` belong to the backend: its claim on
+    ``devices.*[type=cameras].groups.*[backend=<name>].settings`` validates them
+    and names their file fields. ``record: always`` starts the group in every run,
+    ``with_video`` only when the run records video.
+    """
+
+    name: str
+    backend: str
+    role: str | None = None
+    record: Literal["with_video", "always"] = "with_video"
+    units: list[CameraUnit] = Field(default_factory=list)
+    settings: dict[str, Any] = Field(default_factory=dict)
+
+
+class Cameras(_DeviceBase):
+    """The camera groups a setup records, one per backend."""
+
+    type: Literal["cameras"]
+    groups: list[CameraGroup] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _unique_names(self) -> Cameras:
+        for what, names in (
+            ("group", [g.name for g in self.groups]),
+            ("camera", [u.name for g in self.groups for u in g.units]),
+        ):
+            twice = sorted({n for n in names if names.count(n) > 1})
+            if twice:
+                raise ValueError(f"{what} names used twice: {twice}")
+        return self
+
+
+Device = Annotated[
+    Bpod | PulsePal | StageTower | Scale | Sound | Cameras,
+    Field(discriminator="type"),
+]
+"""A device on a machine, typed by its ``type``; every field is closed."""
+
+
+class Valve(_Strict):
+    """One valve of a box; without a calibration it cannot deliver a set volume."""
+
+    calibration: ValveCalibration | None = None
+
+
+LIQUID: Final = "liquid"
+"""The reward modality delivered through a valve, which must then be calibrated."""
+
+
+class Port(_Strict):
+    """One port of a box; ``reward`` is the line it delivers, when it delivers one."""
+
+    reward: RewardLine | None = None
+
+
+class Box(_Strict):
+    """A box attached to a machine: ports, valves with calibrations, wiring."""
+
+    id: Annotated[str, _id_field("box")] | None = None
+    ports: dict[PortNumber, Port] = Field(default_factory=dict)
+    valves: dict[PortNumber, Valve] = Field(default_factory=dict)
+    lick_sensors: dict[str, str] = Field(default_factory=dict)
+    bnc: dict[PortNumber, str] = Field(default_factory=dict)
+    pulsepal: dict[PortNumber, str] = Field(default_factory=dict)
+
+    def uncalibrated_rewarded_ports(self) -> list[int]:
+        """Return the liquid-reward ports whose valve has no calibration."""
+        out = []
+        for number, port in sorted(self.ports.items()):
+            if port.reward is None or port.reward.modality != LIQUID:
+                continue
+            valve = self.valves.get(number)
+            if valve is None or valve.calibration is None:
+                out.append(number)
+        return out
+
+
+class Machine(_Strict):
+    """One host and its entities. Device and box names share one namespace."""
+
+    id: Annotated[str, _id_field("machine")] | None = None
+    os: str | None = None
+    paths: dict[str, str] = Field(default_factory=dict)
+    services: dict[str, dict[str, Any]] = Field(default_factory=dict)
+    devices: dict[str, Device] = Field(default_factory=dict)
+    boxes: dict[str, Box] = Field(default_factory=dict)
+    settings: Settings = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def _unique_entity_names(self) -> Machine:
+        both = sorted(set(self.devices) & set(self.boxes))
+        if both:
+            raise ValueError(f"names used for both a device and a box: {both}")
+        return self
+
+    @model_validator(mode="after")
+    def _by_path_on_linux(self) -> Machine:
+        if self.os == "windows":
+            by_path = sorted(
+                name
+                for name, device in self.devices.items()
+                if getattr(device, "port_by_path", None) is not None
+            )
+            if by_path:
+                raise ValueError(
+                    "port_by_path is a Linux bus path; on a windows machine set "
+                    f"port instead (devices {by_path})"
+                )
+        return self
+
+
+class Setup(_Strict):
+    """A setup: the machine it belongs to and the entity it uses for each role."""
+
+    id: Annotated[str, _id_field("setup")] | None = None
+    machine: str
+    uses: dict[Role, str] = Field(default_factory=dict)
+    settings: Settings = Field(default_factory=dict)
+
+
+class Task(_Strict):
+    """A task: its code version, required roles, settings and named modes.
+
+    ``version`` is the version of the task's trial logic, set by the task package
+    (level 0); every run records it. A mode is a settings block applied on top of
+    the task's settings when the run selects it; it stays at the task level, so
+    subject settings still win over it.
+    """
+
+    version: PositiveInt | None = None
+    requires: list[Role] = Field(default_factory=list)
+    settings: Settings = Field(default_factory=dict)
+    modes: dict[str, Settings] = Field(default_factory=dict)
+
+
+class Procedure(_Strict):
+    """A maintenance or calibration procedure run on a setup without a subject.
+
+    ``settings`` are the procedure's own keys (``cycles``, ``open_s``), not the
+    settings envelope; a run finds them at ``settings.procedures.<name>``. A preset
+    is a named block of the same keys applied on top, like a task mode. Which
+    valves a procedure drives comes from the box, never from a preset.
+    """
+
+    requires: list[Role] = Field(default_factory=list)
+    settings: dict[str, Any] = Field(default_factory=dict)
+    presets: dict[str, dict[str, Any]] = Field(default_factory=dict)
+
+
+class Identity(BaseModel):
+    """Who a subject is; fields beyond these are kept as given.
+
+    ``subject_id`` is the lab's id for the animal (``abc012``), the id a colony
+    registry matches on; ``ear_tag`` and ``rfid`` are its physical
+    tags, when known. The subject key (the namespace tag, ``abc012_m2000345_678``)
+    names folders; these name the animal. Every subject but a test subject
+    (key starting with ``_``) sets ``subject_id``, and all three must agree with
+    the key (:func:`check_identity`).
+    """
+
+    model_config = ConfigDict(extra="allow")
+
+    subject_id: str | None = None
+    ear_tag: str | None = None
+    rfid: str | None = None
+    registered: IsoTimestamp | None = None
+    project: str | None = None
+    experiment: str | None = None
+    aliases: list[str] = Field(default_factory=list)
+
+
+class StateMarker(_Strict):
+    """The last run whose state updates were applied to a subject's state.
+
+    Attributes:
+        run_id: that run's id.
+        started_at: its start, with its zone; when two runs conflict, the one
+            that started later wins.
+        revision: the state revision after its updates were applied.
+    """
+
+    run_id: str
+    started_at: str
+    revision: str
+
+    @field_validator("started_at")
+    @classmethod
+    def _aware(cls, value: str) -> str:
+        try:
+            parsed = datetime.fromisoformat(value)
+        except ValueError as exc:
+            raise ValueError(f"{value!r} is not an ISO 8601 date-time") from exc
+        if parsed.tzinfo is None:
+            raise ValueError(f"{value!r} has no time zone")
+        return value
+
+
+class SubjectState(_Strict):
+    """Machine-written state, at the same paths as settings (``tasks.<task>...``).
+
+    ``updated`` marks the last run applied, so a reader can tell whether this
+    cache is behind the runs' ``state.jsonl`` records. It is not part of the
+    state revision.
+    """
+
+    tasks: dict[str, dict[str, Any]] = Field(default_factory=dict)
+    updated: StateMarker | None = None
+
+    def revision(self) -> str:
+        """Return the state revision: sha256 of the canonical JSON of ``tasks``."""
+        return state_revision(self.model_dump(mode="json"))
+
+
+def state_revision(state: Mapping[str, Any]) -> str:
+    """Return the revision of a subject's state branch (as JSON data).
+
+    The revision covers ``tasks`` only: the ``updated`` marker records a revision
+    and cannot be part of it. A run carries the revision it resolved with
+    (``ResolvedRun.state_revision``) and its state updates name it as ``basis``.
+    """
+    return sha256_hex({"tasks": state.get("tasks") or {}})
+
+
+def check_identity(key: str, identity: Identity) -> None:
+    """Check a subject's ids against its key.
+
+    A test subject (``_`` prefix) is exempt. Otherwise ``subject_id`` is
+    required and must equal the key's first token; ``ear_tag``, when set, must
+    end with the digits of the key's animal id; ``rfid``, when set and the key
+    has a tag token, must end with it.
+
+    Raises:
+        ValueError: naming the subject and the field that disagrees.
+    """
+    if key.startswith("_"):
+        return
+    from murineshiftwork.namespace.paths import parse_subject
+
+    parsed = parse_subject(key)
+    if not identity.subject_id:
+        raise ValueError(
+            f"subject {key!r}: identity.subject_id is required "
+            f"(the lab id, here {parsed['subject_id']!r})"
+        )
+    if identity.subject_id != parsed["subject_id"]:
+        raise ValueError(
+            f"subject {key!r}: identity.subject_id {identity.subject_id!r} does "
+            f"not match the key's {parsed['subject_id']!r}"
+        )
+    digits = re.sub(r"\D", "", parsed["animal_id"])
+    if identity.ear_tag and not re.sub(r"\D", "", identity.ear_tag).endswith(digits):
+        raise ValueError(
+            f"subject {key!r}: identity.ear_tag {identity.ear_tag!r} does not end "
+            f"with the key's animal number {digits!r}"
+        )
+    tag = parsed["tag_id"]
+    if identity.rfid and tag and not identity.rfid.endswith(tag):
+        raise ValueError(
+            f"subject {key!r}: identity.rfid {identity.rfid!r} does not end with "
+            f"the key's tag {tag!r}"
+        )
+
+
+def _at(where: str, settings: Mapping[str, Any], level: str) -> list[str]:
+    return [f"{where}: {p}" for p in level_problems(settings, level)]
+
+
+class Subject(_Strict):
+    """A subject: identity, settings, and machine-written ``state``."""
+
+    id: Annotated[str, _id_field("subject")] | None = None
+    identity: Identity = Field(default_factory=Identity)
+    settings: Settings = Field(default_factory=dict)
+    state: SubjectState = Field(default_factory=SubjectState)
+
+
+class ConfigDocument(_Strict):
+    """The merged config: every file is a fragment of one document of this shape.
+
+    Subject keys must be namespace-compliant subject ids (test subjects starting
+    with ``_`` aside), and ids are unique across machines, devices, boxes, setups
+    and subjects.
+    """
+
+    schema_version: Literal[3] = SCHEMA_VERSION
+    machines: dict[str, Machine] = Field(default_factory=dict)
+    setups: dict[str, Setup] = Field(default_factory=dict)
+    tasks: dict[str, Task] = Field(default_factory=dict)
+    procedures: dict[str, Procedure] = Field(default_factory=dict)
+    subjects: dict[str, Subject] = Field(default_factory=dict)
+
+    @field_validator("subjects")
+    @classmethod
+    def _subject_keys(cls, value: dict[str, Subject]) -> dict[str, Subject]:
+        for key, subject in value.items():
+            check_subject_key(key)
+            check_identity(key, subject.identity)
+        return value
+
+    @model_validator(mode="after")
+    def _settings_levels(self) -> ConfigDocument:
+        problems: list[str] = []
+        for name, machine in self.machines.items():
+            problems += _at(f"machines.{name}", machine.settings, "machine")
+        for name, setup in self.setups.items():
+            problems += _at(f"setups.{name}", setup.settings, "setup")
+        for name, task in self.tasks.items():
+            problems += _at(f"tasks.{name}", task.settings, "task")
+            for mode, block in task.modes.items():
+                problems += _at(f"tasks.{name}.modes.{mode}", block, "mode")
+        for name, subject in self.subjects.items():
+            problems += _at(f"subjects.{name}", subject.settings, "subject")
+        if problems:
+            raise ValueError("; ".join(problems))
+        return self
+
+    @model_validator(mode="after")
+    def _unique_ids(self) -> ConfigDocument:
+        owners: dict[str, str] = {}
+        for owner, entity_id in self._ids():
+            if entity_id in owners:
+                raise ValueError(
+                    f"id {entity_id!r} is used by both {owners[entity_id]} and {owner}"
+                )
+            owners[entity_id] = owner
+        return self
+
+    def _ids(self) -> Iterator[tuple[str, str]]:
+        for m_name, machine in self.machines.items():
+            if machine.id:
+                yield f"machines.{m_name}", machine.id
+            for d_name, device in machine.devices.items():
+                if device.id:
+                    yield f"machines.{m_name}.devices.{d_name}", device.id
+            for b_name, box in machine.boxes.items():
+                if box.id:
+                    yield f"machines.{m_name}.boxes.{b_name}", box.id
+        for s_name, setup in self.setups.items():
+            if setup.id:
+                yield f"setups.{s_name}", setup.id
+        for subj_name, subject in self.subjects.items():
+            if subject.id:
+                yield f"subjects.{subj_name}", subject.id

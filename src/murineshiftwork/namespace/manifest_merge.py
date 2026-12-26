@@ -34,6 +34,8 @@ from pathlib import Path
 
 import yaml
 
+from murineshiftwork.io.text import read_text
+
 SESSION_MANIFEST_NAME = "session_manifest.yaml"
 
 # session_manifest.yaml, session_manifest.<id>.yaml, session_manifest (2).yaml
@@ -100,7 +102,7 @@ class MergedSessionManifest:
 
 
 def _load(path: Path) -> dict:
-    data = yaml.safe_load(path.read_text())
+    data = yaml.safe_load(read_text(path))
     if data is None:
         return {}
     if not isinstance(data, dict):

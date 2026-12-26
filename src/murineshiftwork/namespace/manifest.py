@@ -17,6 +17,9 @@ from typing import Any
 
 import yaml
 
+from murineshiftwork.components.status import ENDED_OK, STATUSES
+from murineshiftwork.io.text import read_text
+
 
 def _now_iso() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
@@ -30,7 +33,7 @@ def _namespace_version() -> str:
 
 
 def _read_yaml(path: Path) -> dict:
-    return yaml.safe_load(path.read_text()) or {}
+    return yaml.safe_load(read_text(path)) or {}
 
 
 class _ManifestDumper(yaml.SafeDumper):
@@ -52,7 +55,7 @@ _ManifestDumper.add_representer(
 def _write_yaml(path: Path, data: dict) -> None:
     tmp = path.with_suffix(".yaml.tmp")
     try:
-        with tmp.open("w") as f:
+        with tmp.open("w", encoding="utf-8", newline="\n") as f:
             yaml.dump(
                 data,
                 f,
@@ -101,34 +104,17 @@ def init_session_manifest(session_container: str | Path, session_name: str) -> N
     )
 
 
-ACQUISITION_STATUSES = (
-    "running",
-    "complete",
-    "stopped",
-    "aborted",
-    "interrupted",
-    "partial",
-    "failed",
-)
+ACQUISITION_STATUSES = STATUSES
 """Status vocabulary of a session manifest acquisition entry.
 
-- ``running``: written at start; still there after exit means the process died.
-- ``complete``: the task reached its own end (e.g. a trial limit).
-- ``stopped``: the operator ended the session (Ctrl-C); the normal end for
-  tasks with no trial limit.
-- ``aborted``: the task raised and the session was ended on the error.
-- ``interrupted``: the process died; set when the next session on the same
-  setup finds the stale ``running`` entry.
-- ``partial``: camera peers only; some cameras failed, the others recorded.
-- ``failed``: camera peers only; no camera recorded.
-
-The writers do not enforce it (``status`` stays a free string); validators do.
+The one status list of :mod:`murineshiftwork.components.status`, where each word is
+defined. The writers do not enforce it (``status`` stays a free string); validators do.
 
 An entry with ``location: remote`` (plus e.g. ``host``, ``path``, ``backend``,
 set via ``extra``) was recorded on another host and has no local directory.
 """
 
-ACQUISITION_STATUSES_ENDED_OK = ("complete", "stopped", "partial")
+ACQUISITION_STATUSES_ENDED_OK = ENDED_OK
 """Statuses of an acquisition that ended with usable data (``partial`` has
 data from the cameras that worked)."""
 
