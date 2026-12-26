@@ -117,7 +117,7 @@ def _atomic_write_text(filepath: Path, text: str) -> None:
     """
     tmp = filepath.with_name(f".{filepath.name}.{uuid.uuid4().hex[:8]}.tmp")
     try:
-        with tmp.open("x") as f:
+        with tmp.open("x", encoding="utf-8", newline="\n") as f:
             f.write(text)
             f.flush()
             os.fsync(f.fileno())
@@ -183,7 +183,7 @@ def load_trial_data(filepath) -> list:
     """
     filepath = Path(filepath)
     trials = []
-    with filepath.open("r") as f:
+    with filepath.open("r", encoding="utf-8") as f:
         for line in f:
             line = line.strip()
             if not line:
