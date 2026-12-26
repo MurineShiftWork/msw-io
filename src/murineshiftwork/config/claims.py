@@ -20,6 +20,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
+from functools import cache
 from typing import Any, Final, Literal
 
 from msw_plugin_api.sections import (
@@ -242,4 +243,11 @@ def used_claims(
 
 def run_claims_sha256(used: list[SectionClaim]) -> str:
     """Hash of the claims a run was validated with: core's and the ones it used."""
+    return _claims_sha256(tuple(used))
+
+
+@cache
+def _claims_sha256(used: tuple[SectionClaim, ...]) -> str:
+    # Claims are frozen and their models fixed for the process; the hash renders
+    # every model's JSON schema, too costly to repeat for each resolved run.
     return ClaimSet.build([*core_claims(), *used]).claims_sha256()
