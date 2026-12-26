@@ -168,7 +168,9 @@ def allowed_levels(path: tuple[str, ...]) -> frozenset[str]:
 
 
 def _leaves(value: Any, path: tuple[str, ...]) -> Iterator[tuple[str, ...]]:
-    if isinstance(value, Mapping) and value:
+    # An empty mapping sets nothing: it is what an inherit marker leaves behind
+    # once the file merge drops it, so it is never a key set at the level.
+    if isinstance(value, Mapping):
         for key, sub in value.items():
             yield from _leaves(sub, (*path, str(key)))
     else:
