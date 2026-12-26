@@ -144,22 +144,33 @@ class _Strict(BaseModel):
 
 
 class _DeviceBase(_Strict):
-    """Fields every device has. ``port`` names the device directly (``COM1``);
-    ``port_by_path`` names a stable bus path that the executing host turns into a
-    device node."""
+    """Fields every device has."""
 
     id: Annotated[str, _id_field("device")] | None = None
+
+
+class _SerialDevice(_DeviceBase):
+    """A device on a serial port: exactly one of ``port``, which names the device
+    directly (``COM1``), or ``port_by_path``, a stable bus path (Linux
+    ``/dev/serial/by-path``) that the executing host turns into a device node."""
+
     port: str | None = None
     port_by_path: str | None = None
 
+    @model_validator(mode="after")
+    def _one_port(self) -> _SerialDevice:
+        if (self.port is None) == (self.port_by_path is None):
+            raise ValueError("set exactly one of port or port_by_path")
+        return self
 
-class Bpod(_DeviceBase):
+
+class Bpod(_SerialDevice):
     """A Bpod state machine."""
 
     type: Literal["bpod"]
 
 
-class PulsePal(_DeviceBase):
+class PulsePal(_SerialDevice):
     """A PulsePal stimulator; which outputs a box wires is a box fact."""
 
     type: Literal["pulsepal"]
@@ -175,7 +186,7 @@ class StageAxis(_Strict):
     velocity_max: int | None = None
 
 
-class StageTower(_DeviceBase):
+class StageTower(_SerialDevice):
     """A motorised stage: its axes and named positions (axis to raw position)."""
 
     type: Literal["stage_tower"]
@@ -183,7 +194,7 @@ class StageTower(_DeviceBase):
     known_positions: dict[str, dict[str, dict[str, int]]] = Field(default_factory=dict)
 
 
-class Scale(_DeviceBase):
+class Scale(_SerialDevice):
     """A scale; ``scale_type`` selects the driver."""
 
     type: Literal["scale"]
@@ -302,6 +313,21 @@ class Machine(_Strict):
         both = sorted(set(self.devices) & set(self.boxes))
         if both:
             raise ValueError(f"names used for both a device and a box: {both}")
+        return self
+
+    @model_validator(mode="after")
+    def _by_path_on_linux(self) -> Machine:
+        if self.os == "windows":
+            by_path = sorted(
+                name
+                for name, device in self.devices.items()
+                if getattr(device, "port_by_path", None) is not None
+            )
+            if by_path:
+                raise ValueError(
+                    "port_by_path is a Linux bus path; on a windows machine set "
+                    f"port instead (devices {by_path})"
+                )
         return self
 
 

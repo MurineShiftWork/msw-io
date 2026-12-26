@@ -44,6 +44,7 @@ from murineshiftwork.config.loader import (
     level_issues,
     locate,
     merge_fragments,
+    setup_findings,
     source_label,
     tree_files,
 )
@@ -225,9 +226,9 @@ def _document_issues(
             path = tuple(str(p) for p in error["loc"])
             issues += _validation_issues(path, error, located)
         return issues
-    for finding in check_document(raw, claims):
+    for finding in check_document(raw, claims) + setup_findings(raw):
         path = tuple(finding.where.split("."))
-        file, line = located(path) if path[0] == "machines" else (None, None)
+        file, line = located(path)
         issues.append(_from_finding(finding, None, file, line))
     return issues
 
