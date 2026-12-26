@@ -27,6 +27,7 @@ from pydantic import (
     PositiveFloat,
     PositiveInt,
     ValidationError,
+    field_validator,
 )
 
 from murineshiftwork.config.merge import is_inherit
@@ -78,13 +79,29 @@ class SoundCue(_Partial):
     amplitude: Annotated[float, Field(ge=0.0, le=1.0)] | None = None
 
 
+HookPhase = Literal["pre_task", "post_task"]
+
+
 class HookSettings(BaseModel):
-    """A hook's block: core reads ``phase`` and ``enabled``; the plugin owns the rest."""
+    """A hook's block: core reads ``phase`` and ``enabled``; the plugin owns the rest.
+
+    ``phase`` is one phase or a list of them: a hook listed for both runs at the start
+    and at the end of the session (one instance per phase).
+    """
 
     model_config = ConfigDict(extra="allow")
 
-    phase: Literal["pre_task", "post_task"] | None = None
+    phase: HookPhase | list[HookPhase] | None = None
     enabled: bool | None = None
+
+    @field_validator("phase")
+    @classmethod
+    def _phases_listed_once(
+        cls, value: HookPhase | list[HookPhase] | None
+    ) -> HookPhase | list[HookPhase] | None:
+        if isinstance(value, list) and (not value or len(set(value)) != len(value)):
+            raise ValueError("phase list must name each phase once and not be empty")
+        return value
 
 
 class CalibrationPolicy(_Partial):

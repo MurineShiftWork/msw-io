@@ -79,6 +79,14 @@ def test_envelope_takes_partial_blocks_nulls_and_inherit_markers():
     )
 
 
+def test_a_hook_runs_in_one_phase_or_a_list_of_them():
+    check_envelope({"hooks": {"lw": {"phase": ["pre_task", "post_task"]}}})
+    check_envelope({"hooks": {"lw": {"phase": ["post_task"]}}})
+    for bad in ([], ["post_task", "post_task"], ["during"], "during"):
+        with pytest.raises(ValueError, match=r"hooks\.lw\.phase|phase"):
+            check_envelope({"hooks": {"lw": {"phase": bad}}})
+
+
 def test_allowed_levels_take_the_longest_listed_path():
     assert "subject" in allowed_levels(("cameras", "record", "cameras"))
     assert "subject" not in allowed_levels(("cameras", "failure"))
