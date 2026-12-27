@@ -23,8 +23,11 @@ subject's updates to its merged ``state`` branch
 branch to ``state/<subject>.yaml`` atomically. That file is a fragment rooted at
 ``subjects:`` and is loaded after ``subjects/``, so it wins over any state in the
 subject file and the next load sees exactly the branch written. Comments in it are
-not kept: it is machine-written. Without a config root, nothing is applied and every
-update is reported as not applied.
+not kept: it is machine-written. The load, merge and write run under one OS file lock
+per config root (``state/.lock``), so runs ending together on one tree, or on a shared
+one, each find the other's result when they re-read the tree and none is lost. ``state/.lock`` is an untracked runtime file: config repos should
+ignore it. Without a config root, nothing is applied and every update is reported
+as not applied.
 
 **Calibrations.** Valve calibrations (target ``box``, its machine as ``id``) are
 applied by :func:`~murineshiftwork.output.calibration_apply.apply_box_calibrations`
@@ -36,8 +39,11 @@ the machine's box.
 
 from __future__ import annotations
 
+import contextlib
 import os
-from collections.abc import Sequence
+import sys
+import time
+from collections.abc import Iterator, Sequence
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -49,13 +55,16 @@ from murineshiftwork.io import _atomic_write_text
 from murineshiftwork.output.calibration_apply import apply_box_calibrations
 from murineshiftwork.output.state_apply import apply_subject_state
 from murineshiftwork.session_model import BoundRecord, RunRecord, StateUpdate
-from murineshiftwork.session_model.state import NotApplied, StateApply
+from murineshiftwork.session_model.state import NotApplied, StateApply, StateConflict
 
 RUN_SUFFIX = ".msw.run.json"
 BOUND_SUFFIX = ".msw.bound.json"
 STATE_SUFFIX = ".msw.state.jsonl"
 STATE_DIR = "state"
 """Directory of the config tree that holds machine-written subject state."""
+LOCK_NAME = ".lock"
+"""Guard file in ``state/``; the loader reads only ``.yaml`` files, so it ignores it."""
+_LOCK_TIMEOUT_S = 30.0
 
 
 class FilesConnector:
@@ -163,7 +172,7 @@ class FilesConnector:
             }
         )
         applied: list[str] = []
-        conflicts = []
+        conflicts: list[StateConflict] = []
         not_applied = [
             NotApplied(
                 update_uuid=u.update_uuid,
@@ -172,6 +181,31 @@ class FilesConnector:
             for u in updates
             if u.target.kind not in ("subject", "box")
         ]
+        with _state_lock(self.config_root):
+            return self._apply_locked(
+                updates,
+                run_id,
+                started_at,
+                subjects,
+                boxes,
+                applied,
+                conflicts,
+                not_applied,
+            )
+
+    def _apply_locked(
+        self,
+        updates: Sequence[StateUpdate],
+        run_id: str,
+        started_at: datetime,
+        subjects: list[str],
+        boxes: list[tuple[str, str]],
+        applied: list[str],
+        conflicts: list[StateConflict],
+        not_applied: list[NotApplied],
+    ) -> StateApply:
+        """The load, apply and write of :meth:`apply_state`; the caller holds the lock."""
+        assert self.config_root is not None
         document = load_config(self.config_root).document if subjects or boxes else None
         for machine, box in boxes:
             own = [
@@ -289,6 +323,67 @@ class FilesConnector:
         text = "# Written by msw from the runs' state updates; not edited by hand.\n"
         text += yaml.safe_dump(fragment, sort_keys=False, allow_unicode=True)
         _atomic_write_text(directory / f"{subject}.yaml", text)
+
+
+@contextlib.contextmanager
+def _state_lock(root: Path) -> Iterator[None]:
+    """Hold the OS lock of the config root's state files (``<root>/state/.lock``).
+
+    Raises:
+        TimeoutError: when another process keeps it for ``_LOCK_TIMEOUT_S``.
+    """
+    directory = root / STATE_DIR
+    directory.mkdir(exist_ok=True)
+    path = directory / LOCK_NAME
+    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
+    try:
+        deadline = time.monotonic() + _LOCK_TIMEOUT_S
+        delay = 0.001
+        while not _try_lock(fd):
+            if time.monotonic() > deadline:
+                raise TimeoutError(
+                    f"{path}: another run kept the state lock for "
+                    f"{_LOCK_TIMEOUT_S:.0f} s; try again"
+                )
+            time.sleep(delay)
+            delay = min(delay * 2, 0.05)
+        try:
+            yield
+        finally:
+            _unlock(fd)
+    finally:
+        os.close(fd)
+
+
+def _try_lock(fd: int) -> bool:
+    if sys.platform.startswith("win"):
+        import msvcrt
+
+        os.lseek(fd, 0, os.SEEK_SET)
+        try:
+            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)  # type: ignore[attr-defined]
+        except OSError:
+            return False
+        return True
+    import fcntl
+
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return False
+    return True
+
+
+def _unlock(fd: int) -> None:
+    if sys.platform.startswith("win"):
+        import msvcrt
+
+        os.lseek(fd, 0, os.SEEK_SET)
+        msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)  # type: ignore[attr-defined]
+        return
+    import fcntl
+
+    fcntl.flock(fd, fcntl.LOCK_UN)
 
 
 def _valve_of(update: StateUpdate) -> str:
