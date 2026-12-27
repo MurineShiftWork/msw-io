@@ -90,3 +90,4 @@ def test_load_rce_empty_is_incomplete(tmp_path):
     acq = load_camera_acquisition(d)
     assert acq.backend == "rce"
     assert acq.is_complete is False
+    assert acq.awaiting_offload is True  # no camera's files here yet

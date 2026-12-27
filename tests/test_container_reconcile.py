@@ -135,3 +135,47 @@ def test_enumerate_marks_empty_dir_unknown(tmp_path):
     stray.mkdir()  # no recognised files, does not parse
     infos = {i.basename: i for i in enumerate_acquisitions(tmp_path)}
     assert infos["stray__dir"].kind == "unknown"
+
+
+# --- camera videos still on the cameras ---
+
+_RCE = f"s1__{_DT}__video_rce__v1"
+
+
+def _camera_acq(monkeypatch, *, complete, awaiting):
+    from types import SimpleNamespace
+
+    from murineshiftwork.readers import container
+
+    monkeypatch.setattr(
+        container,
+        "load_camera_acquisition",
+        lambda path: SimpleNamespace(is_complete=complete, awaiting_offload=awaiting),
+    )
+
+
+def _issues(tmp_path, **kw):
+    from murineshiftwork.readers.validate_cli import check_session
+
+    _mk_acq_dir(tmp_path, _RCE)
+    _write_manifest(tmp_path, [_RCE])
+    return check_session("container", tmp_path, **kw)
+
+
+def test_videos_still_on_the_cameras_are_a_note(tmp_path, monkeypatch):
+    _camera_acq(monkeypatch, complete=False, awaiting=True)
+    check = _issues(tmp_path)
+    assert check.valid
+    assert any("awaiting offload" in n for n in check.notes)
+
+
+def test_offload_is_an_issue_when_asked(tmp_path, monkeypatch):
+    _camera_acq(monkeypatch, complete=False, awaiting=True)
+    check = _issues(tmp_path, offload_is_issue=True)
+    assert [i for i in check.issues if "awaiting offload" in i]
+
+
+def test_a_partly_offloaded_acquisition_stays_incomplete(tmp_path, monkeypatch):
+    _camera_acq(monkeypatch, complete=False, awaiting=False)
+    check = _issues(tmp_path)
+    assert f"{_RCE}: incomplete camera acquisition" in check.issues

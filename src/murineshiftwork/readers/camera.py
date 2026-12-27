@@ -49,12 +49,16 @@ class CameraAcquisition:
         is_complete: Discovery-level completeness (all expected per-camera
             artifacts present). For deeper RCE QC see
             ``rpi_camera_ensemble.io.validate``.
+        awaiting_offload: An RCE acquisition holding no camera's files yet: the
+            cameras record onto their Pis, and their files reach this folder only
+            when they are offloaded. Not complete, and not a failure on its own.
     """
 
     directory: Path
     backend: str
     session: Any
     is_complete: bool
+    awaiting_offload: bool = False
 
 
 def detect_camera_backend(directory: str | Path) -> str | None:
@@ -137,6 +141,7 @@ def load_camera_acquisition(directory: str | Path) -> CameraAcquisition:
             backend="rce",
             session=session,
             is_complete=_rce_is_complete(session),
+            awaiting_offload=not (getattr(session, "agents", {}) or {}),
         )
 
     raise ValueError(
