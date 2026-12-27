@@ -75,7 +75,7 @@ class CameraRecord(_Partial):
 class CameraSettings(_Partial):
     """Camera behaviour of a run; the cameras themselves are machine devices."""
 
-    failure: Literal["raise", "continue", "abort"] | None = None
+    failure: Literal["raise", "continue"] | None = None
     record: CameraRecord | None = None
 
 
