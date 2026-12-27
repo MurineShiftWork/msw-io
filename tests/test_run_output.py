@@ -334,3 +334,129 @@ def test_apply_without_config_root_applies_nothing(tmp_path):
     )
     assert isinstance(applied, StateApply)
     assert applied.not_applied[0].reason == "no config store"
+
+
+# --- valve calibrations ------------------------------------------------------------------
+
+VALVE2 = "/valves/2/calibration"
+
+
+def calibration(at: str, run: str | None = RUN_ID, scale: float = 1.0) -> dict:
+    from murineshiftwork.components import ValveCalibration
+
+    points = [[0.01, 0.6 * scale], [0.05, 4.1 * scale], [0.15, 12.5 * scale]]
+    cal = ValveCalibration.from_pairs(
+        points,
+        substance="water",
+        measured_at=datetime.fromisoformat(at),
+        provenance={"source": "procedure", "run_id": run},
+    )
+    return cal.model_dump(mode="json", exclude_none=True)
+
+
+def cal_update(
+    seq, value, *, before=None, valve=VALVE2, box="box-a", machine="machine-a"
+):
+    return StateUpdate(
+        run_id=RUN_ID,
+        seq=seq,
+        at=T0,
+        target=StateTarget(kind="box", name=box, id=machine),
+        path=valve,
+        value=value,
+        before=before,
+    )
+
+
+def test_a_calibration_is_written_to_the_machine_fragment_and_read_back(
+    tree, connector
+):
+    original = load_config(tree).document.machines["machine-a"].boxes["box-a"]
+    before = original.valves[2].calibration.model_dump(mode="json", exclude_none=True)
+    new = calibration("2026-12-01T09:00:00+00:00")
+    done = connector.apply_state(
+        [cal_update(0, new, before=before)], run_id=RUN_ID, started_at=T0
+    )
+    assert len(done.applied) == 1 and not done.conflicts
+    fragment = tree / "state" / "machines.machine-a.yaml"
+    assert fragment.is_file()
+    box = load_config(tree).document.machines["machine-a"].boxes["box-a"]
+    assert box.valves[2].calibration.provenance.run_id == RUN_ID
+    # the other valves keep the machine file's calibrations
+    assert box.valves[1].calibration == original.valves[1].calibration
+    # applying the same run again changes nothing
+    again = connector.apply_state(
+        [cal_update(0, new, before=before)], run_id=RUN_ID, started_at=T0
+    )
+    assert not again.applied and again.not_applied[0].reason == "already applied"
+
+
+def test_a_second_calibration_keeps_the_first_in_the_fragment(tree, connector):
+    connector.apply_state(
+        [cal_update(0, calibration("2026-12-01T09:00:00+00:00"))],
+        run_id=RUN_ID,
+        started_at=T0,
+    )
+    other = FilesConnector(connector.session_dir, "base2", config_root=tree)
+    later = str(uuid.uuid4())
+    update1 = cal_update(
+        0,
+        calibration("2026-12-02T09:00:00+00:00", run=later),
+        valve="/valves/1/calibration",
+    )
+    update1 = update1.model_copy(update={"run_id": later})
+    other.apply_state([update1], run_id=later, started_at=T0)
+    box = load_config(tree).document.machines["machine-a"].boxes["box-a"]
+    assert box.valves[2].calibration.provenance.run_id == RUN_ID
+    assert box.valves[1].calibration.provenance.run_id == later
+
+
+def test_a_conflict_keeps_the_calibration_measured_later():
+    from murineshiftwork.output.calibration_apply import apply_box_calibrations
+
+    stored = calibration("2026-12-05T09:00:00+00:00", run=OTHER_RUN)
+    started_from = calibration("2026-11-01T09:00:00+00:00", run=OTHER_RUN, scale=0.9)
+    older = calibration("2026-12-01T09:00:00+00:00")
+    done = apply_box_calibrations(
+        {"2": stored}, [cal_update(0, older, before=started_from)], run_id=RUN_ID
+    )
+    assert done.calibrations["2"] == stored and not done.result.applied
+    [conflict] = done.result.conflicts
+    assert (conflict.kept_run, conflict.dropped_run) == (OTHER_RUN, RUN_ID)
+    newer = calibration("2026-12-09T09:00:00+00:00")
+    done = apply_box_calibrations(
+        {"2": stored}, [cal_update(0, newer, before=started_from)], run_id=RUN_ID
+    )
+    assert done.calibrations["2"]["measured_at"].startswith("2026-12-09")
+    assert done.result.conflicts[0].kept_run == RUN_ID
+
+
+@pytest.mark.parametrize(
+    ("kw", "match"),
+    [
+        ({"valve": "/valves/2/fit"}, "not /valves/<n>/calibration"),
+        ({"value": {"points": []}}, "validation error"),
+    ],
+)
+def test_a_calibration_update_must_be_a_whole_valve_calibration(kw, match):
+    from murineshiftwork.output.calibration_apply import apply_box_calibrations
+
+    value = kw.pop("value", calibration("2026-12-01T09:00:00+00:00"))
+    with pytest.raises((ValueError, ValidationError), match=match):
+        apply_box_calibrations({}, [cal_update(0, value, **kw)], run_id=RUN_ID)
+
+
+def test_an_unknown_valve_is_not_applied(tree, connector):
+    done = connector.apply_state(
+        [
+            cal_update(
+                0,
+                calibration("2026-12-01T09:00:00+00:00"),
+                valve="/valves/9/calibration",
+            )
+        ],
+        run_id=RUN_ID,
+        started_at=T0,
+    )
+    assert not done.applied and "no valve 9" in done.not_applied[0].reason
+    assert not (tree / "state").exists()
