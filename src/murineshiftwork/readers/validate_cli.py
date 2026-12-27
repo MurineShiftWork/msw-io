@@ -74,7 +74,10 @@ def _acquisition_issues(acq_dir: Path) -> list[str]:
 
 
 def _container_issues(
-    container: Path, running_is_issue: bool, notes: list[str] | None = None
+    container: Path,
+    running_is_issue: bool,
+    notes: list[str] | None = None,
+    offload_is_issue: bool = False,
 ) -> list[str]:
     report = validate_session_container(container, running_is_issue=running_is_issue)
     if notes is not None:
@@ -99,19 +102,30 @@ def _container_issues(
                 f"{info.basename}: {msg}"
                 for msg in _acquisition_issues(container / info.basename)
             ]
+        elif info.awaiting_offload:
+            msg = f"{info.basename}: awaiting offload (the videos are still on the cameras)"
+            if offload_is_issue:
+                issues.append(msg)
+            elif notes is not None:
+                notes.append(msg)
         elif info.is_complete is False:
             issues.append(f"{info.basename}: incomplete {info.kind} acquisition")
     return issues
 
 
 def check_session(
-    kind: str, path: Path, running_is_issue: bool = False
+    kind: str,
+    path: Path,
+    running_is_issue: bool = False,
+    offload_is_issue: bool = False,
 ) -> SessionCheck:
     """Validate one session container or acquisition dir."""
     check = SessionCheck(path=str(path), kind=kind)
     try:
         if kind == "container":
-            check.issues = _container_issues(path, running_is_issue, check.notes)
+            check.issues = _container_issues(
+                path, running_is_issue, check.notes, offload_is_issue
+            )
         else:
             check.issues = _acquisition_issues(path)
     except Exception as exc:  # noqa: BLE001 - unreadable data is a validation finding
@@ -129,6 +143,12 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
         help="Report acquisitions whose manifest status is still 'running' "
         "(default: off, a live session is running)",
     )
+    p.add_argument(
+        "--offload-is-issue",
+        action="store_true",
+        help="Report camera acquisitions whose videos are still on the cameras "
+        "(default: a note; the videos are offloaded after the session)",
+    )
 
 
 def execute(args: argparse.Namespace) -> int:
@@ -143,7 +163,10 @@ def execute(args: argparse.Namespace) -> int:
             print(f"Error: no session found under {path}", file=sys.stderr)
             return 2
         found.extend(sessions)
-    checks = [check_session(k, p, args.running_is_issue) for k, p in found]
+    checks = [
+        check_session(k, p, args.running_is_issue, args.offload_is_issue)
+        for k, p in found
+    ]
     valid = all(c.valid for c in checks)
     if args.json:
         payload = {
@@ -175,7 +198,7 @@ def build_parser(prog: str = "msw data validate") -> argparse.ArgumentParser:
     return p
 
 
-_ARG_DESTS = ("paths", "json", "running_is_issue")
+_ARG_DESTS = ("paths", "json", "running_is_issue", "offload_is_issue")
 
 
 def _dispatch(**kwargs: object) -> None:

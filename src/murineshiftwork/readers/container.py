@@ -62,6 +62,8 @@ class AcquisitionInfo:
         is_complete: Per-acquisition completeness; ``None`` until computed by
             :func:`validate_session_container` (or if it cannot be determined,
             e.g. a camera backend package is not installed).
+        awaiting_offload: A camera acquisition whose files are all still on the
+            cameras (an RCE folder holding no camera's files yet).
         remote: The manifest entry has ``location: remote`` (recorded on another
             host, e.g. an Open Ephys recording); it has no local directory.
         observed_only: Only observer entries list it: the manifest of the host
@@ -76,6 +78,7 @@ class AcquisitionInfo:
     in_manifest: bool
     status: str | None = None
     is_complete: bool | None = None
+    awaiting_offload: bool = False
     remote: bool = False
     observed_only: bool = False
 
@@ -214,7 +217,9 @@ def _completeness(container: Path, info: AcquisitionInfo) -> bool | None:
     path = container / info.basename
     try:
         if info.kind == "camera":
-            return load_camera_acquisition(path).is_complete
+            acq = load_camera_acquisition(path)
+            info.awaiting_offload = acq.awaiting_offload
+            return acq.is_complete
         if info.kind == "behaviour":
             from murineshiftwork.readers.batch import load_session
 
