@@ -59,6 +59,8 @@ from murineshiftwork.config.request import RunRequest
 from murineshiftwork.config.resolve import resolve
 from murineshiftwork.config.run import ResolvedRun, RunSource
 from murineshiftwork.config.settings import (
+    BY_TASK,
+    BY_TASK_LEVELS,
     HOOK_ENABLED_LEVELS,
     SettingsEnvelope,
     allowed_levels,
@@ -406,6 +408,16 @@ def spec_for(pointer: str, catalogue: Iterable[KeySpec]) -> KeySpec | None:
 def _settings_rows() -> Iterator[KeySpec]:
     for pointer, spec in _walk(SettingsEnvelope.model_json_schema(), "/settings"):
         path = tuple(p for p in pointer.split("/")[2:])
+        if path[0] == BY_TASK:
+            # a setup's block for one task: the inner key's rules, at the setup only
+            inner = path[2:]
+            allowed = (
+                set(BY_TASK_LEVELS) & set(allowed_levels(inner))
+                if inner
+                else set(BY_TASK_LEVELS)
+            )
+            yield _row(pointer, spec, tuple(sorted(allowed)), CORE_OWNER)
+            continue
         allowed = set(allowed_levels(path))
         if path[0] == "hooks" and path[-1] == "enabled":
             allowed |= HOOK_ENABLED_LEVELS  # a subject or run may switch a hook

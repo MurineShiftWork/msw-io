@@ -5,7 +5,15 @@ defaults) is a partial envelope: any key may be absent, a ``null`` clears the le
 below, and the inherit marker keeps it. The top-level keys are closed: core's keys
 below, plus ``tasks.<t>`` and ``procedures.<p>`` (one block per task or procedure,
 owned by the task package) and ``hooks.<name>`` (core reads ``phase`` and
-``enabled``; the rest belongs to the hook's plugin). A key core does not know is an
+``enabled``; the rest belongs to the hook's plugin).
+
+``by_task.<t>`` scopes core keys to one task at the setup level: a setup whose
+tasks record different cameras, or whose sequence task alone takes a longer
+barcode, sets them there. The block merges right after the setup's own settings
+when task ``<t>`` runs, so it is still the setup level (above the machine, below
+the task, mode, subject and run). It holds only the core keys a task reads at run
+time (``barcode``, ``cameras``, ``sound``); a task's own keys already have their
+per-task home in ``tasks.<t>``. A key core does not know is an
 error, so a typo fails at load instead of being ignored.
 
 Each key also says at which levels it may be set (:data:`ALLOWED_LEVELS`). The table
@@ -113,6 +121,14 @@ class CalibrationPolicy(_Partial):
     stale_days: PositiveInt | None = None
 
 
+class TaskScopedSettings(_Partial):
+    """Core keys a setup sets for one task only (``by_task.<task>``)."""
+
+    barcode: BarcodeSettings | None = None
+    cameras: CameraSettings | None = None
+    sound: dict[str, SoundCue] | None = None
+
+
 class SettingsEnvelope(_Partial):
     """One level's settings. Task and procedure blocks are checked by their owner."""
 
@@ -123,7 +139,14 @@ class SettingsEnvelope(_Partial):
     calibration_policy: CalibrationPolicy | None = None
     tasks: dict[str, dict[str, Any]] | None = None
     procedures: dict[str, dict[str, Any]] | None = None
+    by_task: dict[str, TaskScopedSettings] | None = None
 
+
+BY_TASK: Final = "by_task"
+"""The settings key of task-scoped core keys (``by_task.<task>``)."""
+
+BY_TASK_LEVELS: Final = frozenset({"setup"})
+"""Levels that may scope core keys to a task."""
 
 _ALL: Final[frozenset[str]] = frozenset(
     ("defaults", "machine", "setup", "task", "mode", "subject", "run")
@@ -204,6 +227,28 @@ def level_problem_keys(
     out: list[tuple[tuple[str, ...], str]] = []
     for path in _leaves(settings, ()):
         if not path:
+            continue
+        if path[0] == BY_TASK:
+            # the block is the setup level for one task: its keys follow their own
+            # rules at that level, and only a setup may scope them
+            inner = path[2:]
+            if level not in BY_TASK_LEVELS:
+                out.append(
+                    (
+                        path,
+                        f"settings.{'.'.join(path)} cannot be set at level {level!r}"
+                        f" (by_task is a setup's: allowed: "
+                        f"{', '.join(sorted(BY_TASK_LEVELS))})",
+                    )
+                )
+            elif inner and level not in allowed_levels(inner):
+                out.append(
+                    (
+                        path,
+                        f"settings.{'.'.join(path)}: {'.'.join(inner)} cannot be "
+                        f"set at level {level!r}",
+                    )
+                )
             continue
         if path[0] == "hooks" and level in HOOK_ENABLED_LEVELS:
             if len(path) == 3 and path[2] == "enabled":
