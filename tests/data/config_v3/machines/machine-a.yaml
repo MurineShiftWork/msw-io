@@ -7,7 +7,7 @@ machines:
     os: windows
     paths: {config_dir: "D:/configs", data_dir: "D:/data"}
     services:
-      labwatch: {url: "https://labwatch.example.invalid", token: {secret: labwatch_token}}
+      labwatch: {}
     devices:
       bpod-a:    {id: dev-a0000011, type: bpod, port: COM1}
       bpod-b:    {type: bpod, port: COM2}

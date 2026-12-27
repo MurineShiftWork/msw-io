@@ -7,8 +7,8 @@ machines:
     os: linux
     paths: {config_dir: /data/configs, data_dir: /data/sessions}
     services:
-      openephys: {url: "http://openephys.example.invalid"}
-      logagent:  {url: "http://logagent.example.invalid", token: {secret: logagent_token}}
+      openephys: {}
+      logagent:  {}
     devices:
       bpod-1:     {id: dev-b0000011, type: bpod, port_by_path: pci-0000-usb-0:1.1:1.0}
       stage-1:

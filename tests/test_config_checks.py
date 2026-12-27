@@ -464,3 +464,44 @@ def test_identity_must_agree_with_the_key(identity, match):
 def test_test_subjects_need_no_ids():
     loaded = merge_fragments(_subject("_bench", {}))
     assert loaded.document.subjects["_bench"].identity.subject_id is None
+
+
+@pytest.mark.parametrize(
+    ("service", "key"),
+    [
+        ({"url": "https://example.invalid"}, "url"),
+        ({"token": {"secret": "tok"}}, "token"),
+        ({"auth": {"secret": "tok"}}, "auth"),
+        ({"opts": {"url": "x"}}, "opts.url"),
+    ],
+)
+def test_service_endpoints_and_tokens_are_refused_in_the_config(service, key):
+    fragment = {
+        "schema_version": 3,
+        "machines": {"m": {"services": {"lw": service}}},
+    }
+    with pytest.raises(
+        ConfigValidationError,
+        match=rf"machines\.m\.services\.lw\.{key}: endpoints and tokens belong in "
+        r"the host file \(~/.msw-machine.yaml\) or --host-set, not the config",
+    ):
+        merge_fragments([("f", fragment)])
+
+
+def test_service_block_without_endpoints_is_accepted():
+    fragment = {
+        "schema_version": 3,
+        "machines": {"m": {"services": {"lw": {}, "oe": {"rate_hz": 3}}}},
+    }
+    merge_fragments([("f", fragment)])
+
+
+def test_service_endpoint_in_an_extra_file_is_refused(tmp_path):
+    extra = tmp_path / "extra.yaml"
+    extra.write_text(
+        "schema_version: 3\nmachines:\n  machine-a:\n    services:\n"
+        "      labwatch: {url: 'https://example.invalid'}\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ConfigValidationError, match=r"services\.labwatch\.url"):
+        load_config(TREE, [extra])

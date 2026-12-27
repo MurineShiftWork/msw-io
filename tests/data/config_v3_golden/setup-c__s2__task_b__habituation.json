@@ -24,15 +24,8 @@
       "data_dir": "/data/sessions"
     },
     "services": {
-      "openephys": {
-        "url": "http://openephys.example.invalid"
-      },
-      "logagent": {
-        "url": "http://logagent.example.invalid",
-        "token": {
-          "secret": "logagent_token"
-        }
-      }
+      "openephys": {},
+      "logagent": {}
     }
   },
   "setup": {
@@ -274,9 +267,7 @@
       "alias-x2"
     ]
   },
-  "secrets_required": [
-    "logagent_token"
-  ],
+  "secrets_required": [],
   "provenance": {
     "/boxes/box-c/id": {
       "level": "machine",
@@ -712,24 +703,17 @@
       "line": 8,
       "file": "machines/machine-b.yaml"
     },
-    "/machine/services/logagent/token/secret": {
+    "/machine/services/logagent": {
       "level": "machine",
       "origin": "machines/machine-b.yaml",
-      "key": "/machines/machine-b/services/logagent/token/secret",
+      "key": "/machines/machine-b/services/logagent",
       "line": 11,
       "file": "machines/machine-b.yaml"
     },
-    "/machine/services/logagent/url": {
+    "/machine/services/openephys": {
       "level": "machine",
       "origin": "machines/machine-b.yaml",
-      "key": "/machines/machine-b/services/logagent/url",
-      "line": 11,
-      "file": "machines/machine-b.yaml"
-    },
-    "/machine/services/openephys/url": {
-      "level": "machine",
-      "origin": "machines/machine-b.yaml",
-      "key": "/machines/machine-b/services/openephys/url",
+      "key": "/machines/machine-b/services/openephys",
       "line": 10,
       "file": "machines/machine-b.yaml"
     },

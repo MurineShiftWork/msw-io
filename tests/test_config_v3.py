@@ -162,7 +162,7 @@ def test_setup_a_s1_task_a(config):
     assert run.devices["bpod-a"]["id"] == "dev-a0000011"
     assert set(run.boxes) == {"box-a"}
     assert run.state == {"curriculum": {"level": 12, "updated": "2026-10-16T16:59:47"}}
-    assert run.secrets_required == ("labwatch_token",)
+    assert run.secrets_required == ()
     assert run.source == RunSource(revision="rev-1")
     assert run.run_id == RUN_ID
     prov = prov
@@ -207,7 +207,7 @@ def test_setup1_s2_task_b_habituation_with_override(config):
     src = prov[f"{at}/content/cameras/face/fps"]
     assert src.file == "device_configs/cameras/setup-c.cameras.yaml"
     assert prov[f"{at}/file"].file == ("machines/machine-b.yaml")
-    assert run.secrets_required == ("logagent_token",)
+    assert run.secrets_required == ()
     assert set(run.devices) == {"bpod-1", "stage-1", "scale-1", "speaker-1", "cams-1"}
     check_golden("setup-c__s2__task_b__habituation", run)
 

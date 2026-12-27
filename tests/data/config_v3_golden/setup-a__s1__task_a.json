@@ -24,12 +24,7 @@
       "data_dir": "D:/data"
     },
     "services": {
-      "labwatch": {
-        "url": "https://labwatch.example.invalid",
-        "token": {
-          "secret": "labwatch_token"
-        }
-      }
+      "labwatch": {}
     }
   },
   "setup": {
@@ -281,9 +276,7 @@
     "experiment": "exp-a",
     "aliases": []
   },
-  "secrets_required": [
-    "labwatch_token"
-  ],
+  "secrets_required": [],
   "provenance": {
     "/boxes/box-a/id": {
       "level": "machine",
@@ -670,17 +663,10 @@
       "line": 8,
       "file": "machines/machine-a.yaml"
     },
-    "/machine/services/labwatch/token/secret": {
+    "/machine/services/labwatch": {
       "level": "machine",
       "origin": "machines/machine-a.yaml",
-      "key": "/machines/machine-a/services/labwatch/token/secret",
-      "line": 10,
-      "file": "machines/machine-a.yaml"
-    },
-    "/machine/services/labwatch/url": {
-      "level": "machine",
-      "origin": "machines/machine-a.yaml",
-      "key": "/machines/machine-a/services/labwatch/url",
+      "key": "/machines/machine-a/services/labwatch",
       "line": 10,
       "file": "machines/machine-a.yaml"
     },
