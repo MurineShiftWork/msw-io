@@ -3,9 +3,10 @@
 A config tree is a directory whose files are fragments of one document. They are
 read in a fixed order (``machines/``, ``setups/``, ``tasks/``, ``procedures/``,
 ``subjects/``, ``state/``, each sorted by file name, then the extra files in the
-order given) and merged by key path, the last file winning. ``state/`` holds the
-machine-written subject state (``state/<subject>.yaml``, rooted at ``subjects:``),
-read after the subject files so that the written state wins. Any file may hold any
+order given) and merged by key path, the last file winning. ``state/`` holds what
+msw writes: subject state (``state/<subject>.yaml``, rooted at ``subjects:``) and
+valve calibrations (``state/machines.<machine>.yaml``, rooted at ``machines:``), read
+last so that the written values win. Any file may hold any
 section; the directories only fix the order, so one file holding everything and the
 same content split over many files give the same document.
 

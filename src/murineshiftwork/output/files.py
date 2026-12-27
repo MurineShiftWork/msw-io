@@ -25,6 +25,13 @@ branch to ``state/<subject>.yaml`` atomically. That file is a fragment rooted at
 subject file and the next load sees exactly the branch written. Comments in it are
 not kept: it is machine-written. Without a config root, nothing is applied and every
 update is reported as not applied.
+
+**Calibrations.** Valve calibrations (target ``box``, its machine as ``id``) are
+applied by :func:`~murineshiftwork.output.calibration_apply.apply_box_calibrations`
+and written to ``state/machines.<machine>.yaml``, a fragment rooted at ``machines:``
+holding only the calibrations msw wrote. It is loaded after ``machines/``, so a
+written calibration replaces the one in the machine file. The valve must exist in
+the machine's box.
 """
 
 from __future__ import annotations
@@ -33,11 +40,13 @@ import os
 from collections.abc import Sequence
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 import yaml
 
 from murineshiftwork.config import SCHEMA_VERSION, load_config
 from murineshiftwork.io import _atomic_write_text
+from murineshiftwork.output.calibration_apply import apply_box_calibrations
 from murineshiftwork.output.state_apply import apply_subject_state
 from murineshiftwork.session_model import BoundRecord, RunRecord, StateUpdate
 from murineshiftwork.session_model.state import NotApplied, StateApply
@@ -127,10 +136,10 @@ class FilesConnector:
     def apply_state(
         self, updates: Sequence[StateUpdate], *, run_id: str, started_at: datetime
     ) -> StateApply:
-        """Apply the run's subject updates to ``state/<subject>.yaml``.
+        """Apply the run's subject updates to ``state/<subject>.yaml`` and its
+        valve calibrations to ``state/machines.<machine>.yaml``.
 
-        Updates for other target kinds are reported as not applied: this
-        connector writes subject state only.
+        Updates for other target kinds are reported as not applied.
 
         Raises:
             ConfigError: when the config tree does not load.
@@ -146,6 +155,13 @@ class FilesConnector:
         subjects = sorted(
             {u.target.name for u in updates if u.target.kind == "subject"}
         )
+        boxes = sorted(
+            {
+                (u.target.id or "", u.target.name)
+                for u in updates
+                if u.target.kind == "box"
+            }
+        )
         applied: list[str] = []
         conflicts = []
         not_applied = [
@@ -154,9 +170,56 @@ class FilesConnector:
                 reason=f"the files connector does not write {u.target.kind} state",
             )
             for u in updates
-            if u.target.kind != "subject"
+            if u.target.kind not in ("subject", "box")
         ]
-        document = load_config(self.config_root).document if subjects else None
+        document = load_config(self.config_root).document if subjects or boxes else None
+        for machine, box in boxes:
+            own = [
+                u
+                for u in updates
+                if u.target.kind == "box"
+                and u.target.name == box
+                and (u.target.id or "") == machine
+            ]
+            assert document is not None
+            known = document.machines.get(machine)
+            box_doc = known.boxes.get(box) if known is not None else None
+            missing = [
+                u
+                for u in own
+                if box_doc is None
+                or _valve_of(u) not in {str(n) for n in box_doc.valves}
+            ]
+            not_applied += [
+                NotApplied(
+                    update_uuid=u.update_uuid,
+                    reason=f"no valve {_valve_of(u)} in box {box!r} of machine "
+                    f"{machine!r}",
+                )
+                for u in missing
+            ]
+            own = [u for u in own if u not in missing]
+            if not own or box_doc is None:
+                continue
+            current = {
+                str(n): v.calibration.model_dump(mode="json", exclude_none=True)
+                for n, v in box_doc.valves.items()
+                if v is not None and v.calibration is not None
+            }
+            done = apply_box_calibrations(current, own, run_id=run_id)
+            if done.result.applied:
+                self._write_calibrations(
+                    machine,
+                    box,
+                    {
+                        _valve_of(u): done.calibrations[_valve_of(u)]
+                        for u in own
+                        if u.update_uuid in done.result.applied
+                    },
+                )
+            applied += done.result.applied
+            conflicts += done.result.conflicts
+            not_applied += done.result.not_applied
         for subject in subjects:
             own = [
                 u
@@ -190,6 +253,31 @@ class FilesConnector:
         _atomic_write_text(path, text + "\n")
         return str(path)
 
+    def _write_calibrations(
+        self, machine: str, box: str, calibrations: dict[str, object]
+    ) -> None:
+        """Add calibrations to the machine's fragment, keeping what it holds."""
+        assert self.config_root is not None
+        directory = self.config_root / STATE_DIR
+        directory.mkdir(exist_ok=True)
+        path = directory / f"machines.{machine}.yaml"
+        fragment: dict[str, Any] = {}
+        if path.is_file():
+            fragment = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        fragment["schema_version"] = SCHEMA_VERSION
+        valves = (
+            fragment.setdefault("machines", {})
+            .setdefault(machine, {})
+            .setdefault("boxes", {})
+            .setdefault(box, {})
+            .setdefault("valves", {})
+        )
+        for valve, calibration in calibrations.items():
+            valves.setdefault(_valve_key(valve), {})["calibration"] = calibration
+        text = "# Written by msw from calibration runs; not edited by hand.\n"
+        text += yaml.safe_dump(fragment, sort_keys=False, allow_unicode=True)
+        _atomic_write_text(path, text)
+
     def _write_state(self, subject: str, state: dict[str, object]) -> None:
         assert self.config_root is not None
         directory = self.config_root / STATE_DIR
@@ -201,3 +289,14 @@ class FilesConnector:
         text = "# Written by msw from the runs' state updates; not edited by hand.\n"
         text += yaml.safe_dump(fragment, sort_keys=False, allow_unicode=True)
         _atomic_write_text(directory / f"{subject}.yaml", text)
+
+
+def _valve_of(update: StateUpdate) -> str:
+    from murineshiftwork.output.calibration_apply import calibration_valve
+
+    return calibration_valve(update)
+
+
+def _valve_key(valve: str) -> int | str:
+    """Valve numbers are integers in the tree; keep them so on write."""
+    return int(valve) if valve.isdigit() else valve
