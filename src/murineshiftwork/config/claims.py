@@ -10,7 +10,8 @@ Sections at a plugin extension point are checked where their value is final:
   one level, so :func:`check_document` validates them when the tree loads.
 - ``settings.hooks.<name>`` and ``settings.tasks.<task>`` can be set at several
   levels, so :func:`check_settings` validates the merged value at resolve. A hook
-  model sees the block without ``phase`` and ``enabled``, which core reads.
+  model sees the block without ``phase`` and ``enabled``, which core reads; a
+  disabled hook is not checked and uses no claim.
 
 A conflict on a path the tree uses, or a section its claimant refuses, is an error.
 A section nobody installed claims is opaque: a warning here, an error at bind.
@@ -116,15 +117,23 @@ class ClaimFinding:
 
 
 def entity_sections(
-    machine: Mapping[str, Any],
+    machine: Mapping[str, Any], *, empty_groups: bool = False
 ) -> Iterator[tuple[tuple[str, ...], Any]]:
-    """Yield ``(path in the machine, value)`` for every extension-point section."""
+    """Yield ``(path in the machine, value)`` for every extension-point section.
+
+    A camera group without ``settings`` is yielded with ``{}`` when ``empty_groups``
+    is set: its backend's claim still has a say on what an empty block means.
+    """
     for name, device in (machine.get("devices") or {}).items():
         if not isinstance(device, Mapping) or device.get("type") != "cameras":
             continue
         for i, group in enumerate(device.get("groups") or []):
-            if isinstance(group, Mapping) and "settings" in group:
+            if not isinstance(group, Mapping):
+                continue
+            if "settings" in group:
                 yield ("devices", name, "groups", str(i), "settings"), group["settings"]
+            elif empty_groups:
+                yield ("devices", name, "groups", str(i), "settings"), {}
     for name, service in (machine.get("services") or {}).items():
         yield ("services", name), service
 
@@ -144,10 +153,49 @@ def check_document(document: Mapping[str, Any], claims: ClaimSet) -> list[ClaimF
         for p in claims.problems
     ]
     for machine_name, machine in (document.get("machines") or {}).items():
-        for keys, value in entity_sections(machine):
+        view = _with_empty_settings(machine)
+        for keys, value in entity_sections(machine, empty_groups=True):
             where = ".".join(("machines", machine_name, *keys))
-            findings += _check(claims, machine, keys, value, where)
+            if _absent_and_unclaimed(claims, machine, view, keys):
+                continue
+            findings += _check(claims, view, keys, value, where)
     return findings
+
+
+def _with_empty_settings(machine: Mapping[str, Any]) -> dict[str, Any]:
+    """The machine with ``settings: {}`` added to each camera group lacking it, so a
+    claim's path (which names ``settings``) finds the group."""
+    devices = {}
+    for name, device in (machine.get("devices") or {}).items():
+        if isinstance(device, Mapping) and device.get("type") == "cameras":
+            device = {
+                **device,
+                "groups": [
+                    {"settings": {}, **g} if isinstance(g, Mapping) else g
+                    for g in device.get("groups") or []
+                ],
+            }
+        devices[name] = device
+    return {**machine, "devices": devices}
+
+
+def _absent_and_unclaimed(
+    claims: ClaimSet,
+    machine: Mapping[str, Any],
+    view: Mapping[str, Any],
+    keys: tuple[str, ...],
+) -> bool:
+    """Whether ``keys`` is a camera group without settings that no claim covers
+    (nothing to validate, and not worth an ``unclaimed`` warning)."""
+    if keys[0] != "devices":
+        return False
+    group = machine["devices"][keys[1]]["groups"][int(keys[3])]
+    return "settings" not in group and not claims.find(view, keys)
+
+
+def _disabled(block: Any) -> bool:
+    """Whether a merged hook block is switched off, so nothing runs it."""
+    return isinstance(block, Mapping) and block.get("enabled") is False
 
 
 def check_settings(
@@ -156,11 +204,14 @@ def check_settings(
     """Check a run's merged hook and task blocks against their claimants.
 
     A task block without a claimant is left to the task's own model, so only an
-    unclaimed hook is reported.
+    unclaimed hook is reported. A hook whose merged ``enabled`` is false is not
+    run, so it needs no claim and is skipped.
     """
     findings: list[ClaimFinding] = []
     doc = {"settings": settings}
     for name, block in (settings.get("hooks") or {}).items():
+        if _disabled(block):
+            continue
         own = (
             {k: v for k, v in block.items() if k not in HOOK_CORE_KEYS}
             if isinstance(block, Mapping)
@@ -228,11 +279,14 @@ def used_claims(
     """The plugin claims on sections a run holds: its devices' groups, the
     machine's services, and its hook and task blocks."""
     found: list[SectionClaim] = []
-    for keys, _ in entity_sections(machine):
-        found += claims.find(machine, keys)
+    view = _with_empty_settings(machine)
+    for keys, _ in entity_sections(machine, empty_groups=True):
+        found += claims.find(view, keys)
     doc = {"settings": settings}
     for section in ("hooks", "tasks"):
-        for name in settings.get(section) or {}:
+        for name, block in (settings.get(section) or {}).items():
+            if section == "hooks" and _disabled(block):
+                continue
             found += claims.find(doc, ("settings", section, name))
     out: list[SectionClaim] = []
     for claim in found:

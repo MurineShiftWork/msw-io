@@ -189,3 +189,68 @@ def test_claims_hash_changes_with_a_claimant_model():
         RCE_CLAIM.path, Wider, file_fields=("config",), owner="msw-rce"
     )
     assert run_claims_sha256([wider]) != run_claims_sha256([RCE_CLAIM])
+
+
+# --- disabled hooks, groups without settings -------------------------------------------
+
+
+def test_disabled_hook_needs_no_claim_and_uses_none():
+    from murineshiftwork.config.claims import check_settings, used_claims
+
+    settings = {"hooks": {"weigh_subject": {"enabled": False, "phase": "post_task"}}}
+    assert check_settings(settings, ClaimSet()) == []
+    weigh = SectionClaim("settings.hooks.weigh_subject", Weigh, owner="scale-hook")
+    claims = ClaimSet.build([weigh])
+    assert check_settings(settings, claims) == []
+    assert used_claims(claims, {}, settings) == []
+    enabled = {"hooks": {"weigh_subject": {"phase": "post_task"}}}
+    assert [c.owner for c in used_claims(claims, {}, enabled)] == ["scale-hook"]
+    assert check_settings(enabled, claims)[0].severity == "error"
+
+
+def test_group_without_settings_is_checked_with_an_empty_block():
+    class NeedsFile(_Strict):
+        config: str
+
+    strict = SectionClaim(
+        "devices.*[type=cameras].groups.*[backend=strict].settings",
+        NeedsFile,
+        owner="msw-strict",
+        version="1.0",
+    )
+    claims = ClaimSet.build([strict])
+    with pytest.raises(ConfigValidationError, match="groups.0.settings: msw-strict"):
+        merge_fragments(
+            [("f", _cams({"name": "eye", "backend": "strict"}))], claims=claims
+        )
+    # a group of a backend nobody claims stays silent without settings
+    loaded = merge_fragments(
+        [("f", _cams({"name": "eye", "backend": "other"}))], claims=claims
+    )
+    assert loaded.warnings == []
+
+
+def test_group_without_settings_records_its_backends_distribution():
+    from murineshiftwork.config.claims import used_claims
+
+    claims = ClaimSet.build([RCE_CLAIM])
+    machine = _cams({"name": "eye", "backend": "rce"})["machines"]["m"]
+    assert [c.owner for c in used_claims(claims, machine, {})] == ["msw-rce"]
+
+
+def test_camera_failure_abort_is_refused_at_load():
+    for value in ("raise", "continue"):
+        merge_fragments(
+            [("f", _subject_cameras(value))],
+        )
+    with pytest.raises(ConfigValidationError, match=r"failure.*'raise' or 'continue'"):
+        merge_fragments([("f", _subject_cameras("abort"))])
+
+
+def _subject_cameras(failure):
+    return {
+        "schema_version": 3,
+        "setups": {
+            "s": {"machine": "m", "settings": {"cameras": {"failure": failure}}}
+        },
+    }

@@ -113,7 +113,7 @@ def test_catalogue_lists_core_devices_and_claims():
     bits = rows["/settings/barcode/bits"]
     assert (bits.type, bits.claimant) == ("integer", "core")
     assert "subject" not in bits.levels and "setup" in bits.levels
-    assert rows["/settings/cameras/failure"].enum == ("raise", "continue", "abort")
+    assert rows["/settings/cameras/failure"].enum == ("raise", "continue")
     assert "/machines/*/devices/*[type=stage_tower]/axes/*/id" in rows
     rce = rows[
         "/machines/*/devices/*[type=cameras]/groups/*[backend=rce]/settings/config"

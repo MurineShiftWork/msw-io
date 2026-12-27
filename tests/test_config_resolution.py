@@ -251,7 +251,7 @@ def test_check_resolves_the_setup_entities_and_shared_settings(config):
     req = RunRequest.check_run(
         "setup-c",
         ["bpod", "cameras"],
-        sets=["setup:cameras.failure=abort"],
+        sets=["setup:cameras.failure=raise"],
         run_id=RUN_ID,
     )
     run, prov = resolve(config, req)
@@ -259,7 +259,7 @@ def test_check_resolves_the_setup_entities_and_shared_settings(config):
     assert run.kind == "check"
     assert run.checks == ("bpod", "cameras")
     assert set(run.devices) == {"bpod-1", "stage-1", "scale-1", "speaker-1", "cams-1"}
-    assert run.settings["cameras"] == {"failure": "abort"}
+    assert run.settings["cameras"] == {"failure": "raise"}
     assert "tasks" not in run.settings and "procedures" not in run.settings
     assert run.state == {} and run.state_revision is None
     assert prov["/settings/cameras/failure"].overrode[0].value == "continue"
