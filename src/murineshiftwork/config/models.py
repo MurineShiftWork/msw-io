@@ -34,7 +34,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterator, Mapping
-from datetime import date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Annotated, Any, Final, Literal, get_args
 
 from pydantic import (
@@ -265,6 +265,10 @@ class Valve(_Strict):
     calibration: ValveCalibration | None = None
 
 
+CALIBRATION_CLOCK_SKEW: Final = timedelta(minutes=5)
+"""How far ahead of the load time a calibration's ``measured_at`` may be (clock skew
+between the host that measured it and the one that loads it)."""
+
 LIQUID: Final = "liquid"
 """The reward modality delivered through a valve, which must then be calibrated."""
 
@@ -284,6 +288,40 @@ class Box(_Strict):
     lick_sensors: dict[str, str] = Field(default_factory=dict)
     bnc: dict[PortNumber, str] = Field(default_factory=dict)
     pulsepal: dict[PortNumber, str] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def _calibrations_not_from_the_future(self) -> Box:
+        limit = datetime.now(UTC) + CALIBRATION_CLOCK_SKEW
+        for number, valve in sorted(self.valves.items()):
+            cal = valve.calibration
+            if cal is not None and cal.measured_at > limit:
+                raise ValueError(
+                    f"valves.{number}.calibration.measured_at "
+                    f"{cal.measured_at.isoformat()} is in the future (more than "
+                    f"{int(CALIBRATION_CLOCK_SKEW.total_seconds() // 60)} minutes "
+                    "ahead of now); check the date and time zone it was entered with"
+                )
+        return self
+
+    def substance_mismatches(self) -> list[tuple[int, str, str]]:
+        """Return the liquid-reward ports whose substance differs from their valve's
+        calibration, as ``(port, port substance, calibration substance)``.
+
+        A volume-to-open-time curve measured with one substance (viscosity) does not
+        hold for another, so a bind that delivers by volume refuses these. Ports
+        without a valve or a calibration are not listed; that is
+        :meth:`uncalibrated_rewarded_ports`.
+        """
+        out = []
+        for number, port in sorted(self.ports.items()):
+            if port.reward is None or port.reward.modality != LIQUID:
+                continue
+            valve = self.valves.get(number)
+            if valve is None or valve.calibration is None:
+                continue
+            if port.reward.substance != valve.calibration.substance:
+                out.append((number, port.reward.substance, valve.calibration.substance))
+        return out
 
     def uncalibrated_rewarded_ports(self) -> list[int]:
         """Return the liquid-reward ports whose valve has no calibration."""

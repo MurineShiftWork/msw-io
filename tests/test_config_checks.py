@@ -192,6 +192,40 @@ def test_calibration_without_points_is_refused(tmp_path):
         load_config(TREE, [box_a_override(tmp_path, body)])
 
 
+def test_calibration_measured_in_the_future_is_refused(tmp_path):
+    body = "        valves: {6: {calibration: {measured_at: 2999-01-01T00:00:00Z}}}\n"
+    with pytest.raises(
+        ConfigValidationError, match=r"valves\.6\.calibration\.measured_at 2999-01-01"
+    ):
+        load_config(TREE, [box_a_override(tmp_path, body)])
+
+
+def test_calibration_a_few_minutes_ahead_is_accepted(tmp_path):
+    from datetime import UTC, datetime, timedelta
+
+    at = (datetime.now(UTC) + timedelta(minutes=2)).isoformat()
+    body = f"        valves: {{6: {{calibration: {{measured_at: '{at}'}}}}}}\n"
+    load_config(TREE, [box_a_override(tmp_path, body)])
+
+
+def test_substance_mismatches_lists_port_and_calibration_substances(tmp_path):
+    body = "        ports: {6: {reward: {modality: liquid, substance: sucrose}}}\n"
+    loaded = load_config(TREE, [box_a_override(tmp_path, body)])
+    box = loaded.document.machines["machine-a"].boxes["box-a"]
+    assert box.substance_mismatches() == [(6, "sucrose", "water")]
+    assert box.uncalibrated_rewarded_ports() == []
+    clean = load_config(TREE).document.machines["machine-a"].boxes["box-a"]
+    assert clean.substance_mismatches() == []
+
+
+def test_calibration_policy_fit_model_is_a_known_model(tmp_path):
+    from murineshiftwork.config.settings import CalibrationPolicy
+
+    assert CalibrationPolicy(fit_model="linear").fit_model == "linear"
+    with pytest.raises(ValueError, match="fit_model"):
+        CalibrationPolicy(fit_model="quadratic")
+
+
 def test_port_without_a_liquid_reward_needs_no_valve(tmp_path):
     body = (
         "        ports: {7: {reward: {modality: solid, substance: pellet}}, 9: {}}\n"
