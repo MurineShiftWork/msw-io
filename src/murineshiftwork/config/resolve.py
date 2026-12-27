@@ -23,7 +23,8 @@ Order of work:
    section is opaque and keeps the reference, and bind refuses it.
 4. Merge settings by level (:data:`~murineshiftwork.config.run.Level`):
 
-   - session: package defaults < machine < setup < task < mode < subject < run;
+   - session: package defaults < machine < setup < setup `by_task.<task>` < task < mode
+     < subject < run;
    - procedure: package defaults < machine < setup < procedure < preset < run;
    - check: machine < setup < run.
 
@@ -108,7 +109,7 @@ from murineshiftwork.config.run import (
     RunSource,
     TaskRef,
 )
-from murineshiftwork.config.settings import level_problems
+from murineshiftwork.config.settings import BY_TASK, level_problems
 from murineshiftwork.config.strict_yaml import load_yaml, read_config_text
 
 ReferenceLoader = Callable[[str], Any]
@@ -193,10 +194,11 @@ def scope_settings(
     """Return settings with only the running task's or procedure's block kept.
 
     Every other ``tasks.<t>`` and ``procedures.<p>`` block is dropped; with neither
-    given (a check run) both keys are.
+    given (a check run) both keys are. ``by_task`` is always dropped: the resolver
+    merges the running task's block as a level of its own.
     """
     settings = settings or {}
-    out = {k: v for k, v in settings.items() if k not in SCOPED_KEYS}
+    out = {k: v for k, v in settings.items() if k not in SCOPED_KEYS and k != BY_TASK}
     for key, name in (("tasks", task), ("procedures", procedure)):
         block = (settings.get(key) or {}).get(name) if name is not None else None
         if block is not None:
@@ -328,10 +330,13 @@ def resolve(
         requires = list(task_cfg.requires)
         defaults = _validated_settings(package_defaults, "package defaults")
         t_path: KeyPath = ("tasks", task)
+        scoped = ((setup_cfg.settings or {}).get(BY_TASK) or {}).get(task)
         levels = [
             _Block("defaults", "package", defaults),
             machine_level,
             setup_level,
+            # the setup's keys for this task only: still the setup level
+            _Block("setup", "config", scoped, (*s_path, "settings", BY_TASK, task)),
             _Block("task", "config", task_cfg.settings, (*t_path, "settings")),
         ]
         if request.mode is not None:
@@ -830,6 +835,12 @@ def _check_scoped_blocks(
     for block in levels:
         if block.nest_strip:
             continue
+        scoped = sorted(set((block.settings or {}).get(BY_TASK) or {}) - known["tasks"])
+        if scoped:
+            raise UnknownNameError(
+                f"{'.'.join(block.key_prefix)}: settings.{BY_TASK} names unknown "
+                f"tasks {scoped} (known: {sorted(known['tasks'])})"
+            )
         for key in SCOPED_KEYS:
             unknown = sorted(set((block.settings or {}).get(key) or {}) - known[key])
             if unknown:

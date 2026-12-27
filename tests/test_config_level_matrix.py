@@ -107,6 +107,8 @@ def _keys() -> list[Key]:
         path = tuple(spec.pointer.split("/")[2:])
         if path[0] in ("tasks", "procedures"):
             continue  # one object per task or procedure: TASK_KEY below
+        if path[0] == "by_task":
+            continue  # a setup's per-task block: test_config_by_task.py
         path = tuple(SOUND_CUE if p == "*" and path[0] == "sound" else p for p in path)
         path = tuple(
             "weigh_subject" if p == "*" and path[0] == "hooks" else p for p in path
