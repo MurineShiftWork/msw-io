@@ -40,6 +40,7 @@ from murineshiftwork.config.errors import (
 )
 from murineshiftwork.config.loader import (
     LoadedConfig,
+    _drop_orphan_state,
     check_fragment,
     level_issues,
     locate,
@@ -147,12 +148,15 @@ def load_tree(
         fragments.append((label, data))
 
     claims = claim_set(claims)
+    fragments, orphans = _drop_orphan_state(fragments, root, source.id)
     issues += _document_issues(fragments, lines, claims)
     if any(i.severity == "error" for i in issues):
         return None, issues
     loaded = merge_fragments(
         fragments, root=root, source=source, lines=lines, claims=claims
     )
+    loaded.warnings += orphans
+    issues += [_from_finding(f, None) for f in orphans]
     return loaded, issues
 
 

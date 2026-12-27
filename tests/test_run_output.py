@@ -459,4 +459,85 @@ def test_an_unknown_valve_is_not_applied(tree, connector):
         started_at=T0,
     )
     assert not done.applied and "no valve 9" in done.not_applied[0].reason
-    assert not (tree / "state").exists()
+    assert not list((tree / "state").glob("*.yaml"))
+
+
+# --- state lock and orphan state ----------------------------------------------------------
+
+
+def test_concurrent_applies_to_one_subject_keep_both(tree, tmp_path):
+    import threading
+
+    run_a, run_b = RUN_ID, OTHER_RUN
+    basis = state_revision(
+        load_config(tree).document.subjects[S1].state.model_dump(mode="json")
+    )
+    barrier = threading.Barrier(2)
+    errors: list[BaseException] = []
+
+    def apply(run: str, task: str) -> None:
+        folder = tmp_path / run
+        folder.mkdir()
+        connector = FilesConnector(folder, "base", config_root=tree)
+        try:
+            barrier.wait()
+            connector.apply_state(
+                [update(0, f"/state/tasks/{task}/level", 7, basis=basis, run=run)],
+                run_id=run,
+                started_at=T0,
+            )
+        except BaseException as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    threads = [
+        threading.Thread(target=apply, args=(run_a, "task_x")),
+        threading.Thread(target=apply, args=(run_b, "task_y")),
+    ]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert not errors
+    tasks = load_config(tree).document.subjects[S1].state.tasks
+    assert {"task_x", "task_y"} <= set(tasks)
+
+
+def test_state_lock_file_is_ignored_by_the_loader(tree, connector):
+    connector.apply_state(
+        [update(0, "/state/tasks/task_x/level", 1, basis="r")],
+        run_id=RUN_ID,
+        started_at=T0,
+    )
+    assert (tree / "state" / ".lock").is_file()
+    from murineshiftwork.config.loader import tree_files
+
+    assert all(p.suffix == ".yaml" for p in tree_files(tree))
+    load_config(tree)
+
+
+def test_state_of_a_removed_subject_is_skipped_with_a_warning(tree):
+    state = tree / "state"
+    state.mkdir(exist_ok=True)
+    orphan = state / "gone_subject.yaml"
+    orphan.write_text(
+        "schema_version: 3\nsubjects:\n  gone_subject:\n    state:\n"
+        "      tasks:\n        task_a:\n          level: 3\n",
+        encoding="utf-8",
+    )
+    loaded = load_config(tree)
+    assert "gone_subject" not in loaded.document.subjects
+    messages = [str(w) for w in loaded.warnings if w.code == "orphan-state"]
+    assert len(messages) == 1 and "state/gone_subject.yaml" in messages[0]
+
+
+def test_a_broken_state_file_is_named_in_the_error(tree):
+    from murineshiftwork.config.errors import ConfigError
+
+    state = tree / "state"
+    state.mkdir(exist_ok=True)
+    (state / f"{S1}.yaml").write_text(
+        f"schema_version: 3\nsubjects:\n  {S1}:\n    state:\n      tasks: 5\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ConfigError, match=f"state/{S1}.yaml"):
+        load_config(tree)

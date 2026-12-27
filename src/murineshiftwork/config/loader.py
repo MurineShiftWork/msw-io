@@ -421,6 +421,49 @@ def load_config(
     for label, path in labelled:
         data, lines[label] = load_yaml_lines(read_config_text(path, label), label)
         fragments.append((label, data))
-    return merge_fragments(
+    fragments, orphans = _drop_orphan_state(fragments, root, source.id)
+    loaded = merge_fragments(
         fragments, root=root, source=source, lines=lines, claims=claims
     )
+    loaded.warnings += orphans
+    return loaded
+
+
+def _drop_orphan_state(
+    fragments: list[tuple[str, Any]], root: Path, source_id: str | None
+) -> tuple[list[tuple[str, Any]], list[ClaimFinding]]:
+    """Remove the subjects of ``state/`` files that no other file defines.
+
+    State outlives a subject that was removed from ``subjects/``; refusing the whole
+    tree for it would stop every run. The orphan is dropped and reported by file.
+    """
+    prefix = f"{source_id}:state/" if source_id else "state/"
+    known: set[str] = set()
+    for label, data in fragments:
+        if not label.startswith(prefix) and isinstance(data, Mapping):
+            subjects = data.get("subjects")
+            if isinstance(subjects, Mapping):
+                known |= {str(k) for k in subjects}
+    kept: list[tuple[str, Any]] = []
+    warnings: list[ClaimFinding] = []
+    for label, data in fragments:
+        subjects = data.get("subjects") if isinstance(data, Mapping) else None
+        if label.startswith(prefix) and isinstance(subjects, Mapping):
+            orphans = [k for k in subjects if str(k) not in known]
+            if orphans:
+                data = {
+                    **data,
+                    "subjects": {k: v for k, v in subjects.items() if k not in orphans},
+                }
+                warnings += [
+                    ClaimFinding(
+                        "warning",
+                        f"subjects.{k}",
+                        f"{label}: state for subject {str(k)!r} that has no entry in "
+                        "subjects/; ignored",
+                        code="orphan-state",
+                    )
+                    for k in orphans
+                ]
+        kept.append((label, data))
+    return kept, warnings
