@@ -26,7 +26,7 @@ class _Strict(BaseModel):
 
 
 class OpenEphys(_Strict):
-    url: str
+    rate_hz: int
 
 
 class Weigh(_Strict):
@@ -114,7 +114,7 @@ def test_plugin_claiming_a_core_field_conflicts_with_core():
 def test_services_are_validated_by_their_claimant():
     claims = ClaimSet.build([SectionClaim("services.openephys", OpenEphys, owner="oe")])
     merge_fragments(
-        [("f", _machine(services={"openephys": {"url": "x"}}))], claims=claims
+        [("f", _machine(services={"openephys": {"rate_hz": 1}}))], claims=claims
     )
     with pytest.raises(ConfigValidationError, match="services.openephys: oe"):
         merge_fragments([("f", _machine(services={"openephys": {}}))], claims=claims)

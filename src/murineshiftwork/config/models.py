@@ -6,7 +6,9 @@ A document has five sections, each a collection keyed by name:
   attached devices with ports, valves and their calibrations), plus ``os``,
   ``paths``, ``services`` and machine-level ``settings``. Secret definitions are
   not part of the config: they live in the host file only, and the config names a
-  secret with ``{secret: <name>}``.
+  secret with ``{secret: <name>}`` (not under ``services``: a service block declares
+  the service and its options; its ``url`` and ``token`` are host facts, refused in
+  the config).
 - ``setups``: the machine a setup belongs to and the entity it uses for each role.
 - ``tasks``: the task's code ``version``, the roles it requires, site settings and
   named ``modes``.
@@ -534,6 +536,28 @@ class Subject(_Strict):
     state: SubjectState = Field(default_factory=SubjectState)
 
 
+SERVICE_HOST_KEYS: Final = frozenset({"url", "token"})
+"""Keys of a service block that name where it is or how to log in: facts of the
+executing host, written in the host file, never in the config."""
+
+
+def _endpoint_keys(value: Any, path: str) -> Iterator[str]:
+    """Yield the path of every endpoint key or secret reference inside ``value``."""
+    if isinstance(value, dict):
+        if set(value) == {"secret"}:
+            yield path
+            return
+        for key, item in value.items():
+            here = f"{path}.{key}"
+            if key in SERVICE_HOST_KEYS:
+                yield here
+            else:
+                yield from _endpoint_keys(item, here)
+    elif isinstance(value, list):
+        for i, item in enumerate(value):
+            yield from _endpoint_keys(item, f"{path}.{i}")
+
+
 class ConfigDocument(_Strict):
     """The merged config: every file is a fragment of one document of this shape.
 
@@ -570,6 +594,19 @@ class ConfigDocument(_Strict):
                 problems += _at(f"tasks.{name}.modes.{mode}", block, "mode")
         for name, subject in self.subjects.items():
             problems += _at(f"subjects.{name}", subject.settings, "subject")
+        if problems:
+            raise ValueError("; ".join(problems))
+        return self
+
+    @model_validator(mode="after")
+    def _services_hold_no_endpoints(self) -> ConfigDocument:
+        problems = [
+            f"{where}: endpoints and tokens belong in the host file "
+            "(~/.msw-machine.yaml) or --host-set, not the config"
+            for m_name, machine in self.machines.items()
+            for s_name, service in machine.services.items()
+            for where in _endpoint_keys(service, f"machines.{m_name}.services.{s_name}")
+        ]
         if problems:
             raise ValueError("; ".join(problems))
         return self

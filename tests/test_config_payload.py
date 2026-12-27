@@ -290,7 +290,6 @@ def test_hash_leaves_out_run_identity_source_and_host_facts(config, tmp_path):
     text = machine.read_text(encoding="utf-8")
     text = text.replace('data_dir: "D:/data"', 'data_dir: "E:/elsewhere"')
     text = text.replace("os: windows", "os: windows-11")
-    text = text.replace("labwatch.example.invalid", "other.example.invalid")
     machine.write_text(text, encoding="utf-8")
     other_cfg = load_config(tmp_path / "cfg", source=RunSource(kind="git", id="x"))
     other = run_of(
@@ -389,7 +388,14 @@ def test_run_id_and_placeholders_are_carried_outside_the_hash(config, run):
 # --- secrets by name only -------------------------------------------------------------
 
 
-def test_secrets_appear_by_name_only(config):
-    run = run_of(config, "setup-c", S2, PS)
-    assert run.secrets_required == ("logagent_token",)
-    assert run.machine.services["logagent"]["token"] == {"secret": "logagent_token"}
+def test_secrets_appear_by_name_only(config, tmp_path):
+    override = tmp_path / "hook.yaml"
+    override.write_text(
+        "schema_version: 3\nsetups:\n  setup-c:\n    settings:\n      hooks:\n"
+        "        notify: {phase: post_task, token: {secret: notify_token}}\n",
+        encoding="utf-8",
+    )
+    loaded = load_config(TREE, [override])
+    run = run_of(loaded, "setup-c", S2, PS)
+    assert run.secrets_required == ("notify_token",)
+    assert run.settings["hooks"]["notify"]["token"] == {"secret": "notify_token"}

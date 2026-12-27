@@ -45,7 +45,7 @@ import yaml
 
 from murineshiftwork.config.errors import ConfigError
 from murineshiftwork.config.loader import LoadedConfig, merge_fragments
-from murineshiftwork.config.models import SCHEMA_VERSION
+from murineshiftwork.config.models import SCHEMA_VERSION, SERVICE_HOST_KEYS
 from murineshiftwork.config.run import RunSource
 from murineshiftwork.config.v2.aliases import AliasTable, Translation
 
@@ -220,7 +220,11 @@ class _Reader:
             body["paths"] = paths
         services = {}
         for key, value in (spec.get("services") or {}).items():
-            fields = {k: v for k, v in value.items() if not _is_reference(v)}
+            fields = {
+                k: v
+                for k, v in value.items()
+                if not _is_reference(v) and k not in SERVICE_HOST_KEYS
+            }
             if len(fields) != len(value):
                 self._issue(
                     f"{where}.services.{key}",
