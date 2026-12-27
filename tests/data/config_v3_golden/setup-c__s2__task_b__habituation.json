@@ -1097,6 +1097,6 @@
     "task-package": "1.0.0"
   },
   "defaults_sha256": "f4c85011b134cee4f0196d67c77dc3e8e7fcf2ccf97320ff18900b46620cce21",
-  "claims_sha256": "c666fd374fb92c09ec8d9b1b8dc387db08cf0838b67dd466a5d1867089bb0e7e",
-  "payload_sha256": "eba60b31a713c6721effd4b4d2a761b7ac15e06fbb1607f33c4f54124df75a83"
+  "claims_sha256": "216b3fa7f8688b2616da98f0f64b9def36804ae14c2da3c820bce79f3f21323f",
+  "payload_sha256": "92645a439a8eb7faaac6a17c4c29c362438b19cdefcef6b64bee872040a595f9"
 }

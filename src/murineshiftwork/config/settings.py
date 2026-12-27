@@ -39,6 +39,7 @@ from pydantic import (
     field_validator,
 )
 
+from murineshiftwork.components.calibration import FitModel
 from murineshiftwork.config.merge import is_inherit
 
 SettingsLevel = Literal[
@@ -117,7 +118,7 @@ class HookSettings(BaseModel):
 class CalibrationPolicy(_Partial):
     """How valve calibrations are fitted and when they count as stale."""
 
-    fit_model: str | None = None
+    fit_model: FitModel | None = None
     stale_days: PositiveInt | None = None
 
 
