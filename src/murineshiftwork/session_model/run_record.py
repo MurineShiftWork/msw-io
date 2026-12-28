@@ -4,7 +4,8 @@
 sent it and the resolved run verbatim, so an ad hoc ``--set`` is visible as such and
 the payload can be checked against its hash. The resolved run carries where each of
 its values came from (outside its hash); what each value replaced is not stored, it
-is recomputed from the config when asked. ``bound.json`` (model ``msw.bound_run``)
+is recomputed from the config when asked, except for the essential parameters a
+later level overrode (``overrides``), which a reader of the record must see. ``bound.json`` (model ``msw.bound_run``)
 is what the executing host derived when it bound the run: device nodes, expanded
 paths, service endpoints, valve open times, its own package versions. It names the
 secrets it used and where each came from, never their values.
@@ -22,6 +23,7 @@ from pydantic import AwareDatetime, Field, model_validator
 
 from murineshiftwork.components import register
 from murineshiftwork.config import (
+    Override,
     ResolvedRun,
     RunRequest,
     canonical_json,
@@ -38,9 +40,12 @@ class RunRecord(VersionedFile):
     """``run.json``: the request and the resolved run, verbatim."""
 
     model: Literal["msw.run"] = "msw.run"
-    schema_version: str = "1.0"
+    schema_version: str = "1.1"
     request: RunRequest
     resolved: ResolvedRun
+    overrides: list[Override] = Field(default_factory=list)
+    """Essential parameters whose value replaced one written in a config file or on
+    the command line (``Resolution.overrides``); since 1.1."""
 
     @model_validator(mode="after")
     def _same_run(self) -> Self:

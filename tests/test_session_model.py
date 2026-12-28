@@ -316,6 +316,30 @@ def test_run_record_round_trips_and_checks_the_payload_hash(resolved):
         RunRecord.from_json(json.dumps(tampered))
 
 
+def test_run_record_carries_the_essential_overrides(resolved):
+    from murineshiftwork.config import Override, ValueOrigin
+
+    request = RunRequest.session(
+        "setup-a", "sub_m0000001_001", "sequence", run_id=SESSION_UUID
+    )
+    override = Override(
+        pointer="/settings/barcode/bits",
+        value=30,
+        origin=ValueOrigin(
+            kind="config", level="subject", origin="a.yaml", file="a.yaml"
+        ),
+        replaced=(
+            ValueOrigin(
+                kind="config", level="setup", origin="b.yaml", file="b.yaml", value=20
+            ),
+        ),
+    )
+    record = RunRecord(request=request, resolved=resolved, overrides=[override])
+    back = RunRecord.from_json(record.to_json())
+    assert back.overrides == [override]
+    assert json.loads(record.to_json())["schema_version"] == "1.1"
+
+
 def test_run_record_refuses_another_run(resolved):
     request = RunRequest.check_run("setup-a", run_id=str(uuid.uuid4()))
     with pytest.raises(ValidationError, match="run_id"):
@@ -356,7 +380,7 @@ def test_file_models_are_registered():
         ("msw.session", "3.2", Session),
         ("msw.trials", "2.0", TrialsHeader),
         ("msw.state_updates", "1.0", StateUpdate),
-        ("msw.run", "1.0", RunRecord),
+        ("msw.run", "1.1", RunRecord),
         ("msw.bound_run", "1.1", BoundRecord),
     ]:
         assert lookup(name, version) is cls
