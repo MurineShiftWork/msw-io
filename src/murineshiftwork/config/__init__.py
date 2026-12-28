@@ -73,8 +73,10 @@ from murineshiftwork.config.models import (
     state_revision,
 )
 from murineshiftwork.config.provenance import (
+    ESSENTIAL_PARAMETERS,
     LeafProvenance,
     OriginKind,
+    Override,
     Provenance,
     Resolution,
     ValueOrigin,
@@ -183,6 +185,8 @@ __all__ = [
     "state_revision",
     "payload_leaves",
     "parse_set",
+    "ESSENTIAL_PARAMETERS",
+    "Override",
     "FileRef",
     "LeafProvenance",
     "OriginKind",

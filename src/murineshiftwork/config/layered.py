@@ -1,86 +1,113 @@
-"""Prototype: one master document, resolved by the run's layer order.
+"""One master document of config files, indexed by name and resolved by run level.
 
-Not used by any command. It sits beside :mod:`.loader` and :mod:`.resolve` to test a
-config shape in which precedence comes from the run's level order alone, never from
-file order or a scoping key.
+Every config file (a tree file, a ``-f`` file of the run, or a fragment of a source
+bundle) is a fragment of one document. This module loads the fragments, checks them
+and keeps where every value came from; :mod:`.layered_resolve` resolves a run from the
+result. Precedence comes from the run's level order alone, never from the order of
+files in the tree.
 
-**Document.** Every file is a fragment of one document with the sections
-``machines``, ``setups``, ``tasks``, ``procedures``, ``subjects`` and ``run``; ``run``
-comes from the run's ``-f`` files only. A key path may be defined in one tree file
-only (:func:`~.loader.check_exclusive`); ``state/`` files are applied over the
-hand-written values and ``-f`` files over everything, later files winning.
+**Sections.** ``machines``, ``setups`` and ``subjects`` hold *owners*: the entities a
+run selects by name. ``tasks`` and ``procedures`` hold task and procedure entries.
+``settings`` holds core settings keys (:data:`CORE_KEYS`). ``run`` is the run level
+and comes from ``-f`` files only.
 
-**Overlays** mirror the top-level shape, nested under their owner:
-``setups.S.tasks.t.settings.x`` has the shape of ``tasks.t.settings.x`` and applies
-only to runs on setup ``S``. Which owner holds what is closed (:data:`OWNER_KEYS`):
+**Definition or overlay.** What a ``tasks``, ``procedures`` or ``settings`` section
+means depends on the file it is in:
 
-| Owner | Entity keys | Overlays |
-|---|---|---|
-| ``machines.M`` | ``id os paths services devices boxes`` | ``settings tasks procedures`` |
-| ``setups.S`` | ``id machine uses`` | ``settings tasks procedures`` |
-| ``subjects.s`` | ``id identity state`` | ``settings tasks`` |
-| ``run`` | | ``settings tasks procedures`` |
+- In a file that defines an owner, its ``tasks``, ``procedures`` and ``settings``
+  sections are that owner's *overlays* (``run`` stays the run level): they apply at the owner's level, and only when that owner takes part in the run.
+  They have the same shape as anywhere else::
 
-An overlay's ``tasks.t`` holds ``settings``, ``modes`` and ``mode`` (``run``: no
-``modes``); its ``procedures.p`` holds ``settings``, ``presets`` and ``preset``
-(``run``: no ``presets``). Hardware, ``uses``, identity, ids, state, ``version`` and
-``requires`` are never overlaid, and no overlay sits inside another.
+      subjects:
+        subj-1: {id: sub-1}
+      tasks:
+        task-a:
+          settings: {reward_ul: 3}
 
-**Settings.** An owner's ``settings`` hold the core keys (:data:`CORE_KEYS`). A
-task's settings and mode blocks (``...tasks.t.settings``, ``...tasks.t.modes.m``)
-hold the core keys and the task's own keys side by side; in the payload the task's
-keys land at ``settings.tasks.<t>`` as before. A procedure's blocks hold its own flat
-keys, which land at ``settings.procedures.<p>``.
+  The overlay ``tasks.task-a.settings.reward_ul`` applies at the subject level of
+  runs of ``subj-1``. No overlay is ever nested under its owner
+  (``subjects.subj-1.tasks`` is refused).
+- In a file without an owner, ``tasks`` and ``procedures`` are *definitions*: the task
+  level (``tasks.t.settings``, ``tasks.t.modes.m``) and the procedure level.
+  ``settings`` without an owner is refused: it would apply to nothing.
+- A file may hold several owners, as long as it holds no overlay section (a cohort
+  of subjects in one file). A file holding overlay sections must define exactly one
+  owner (one machine, one setup or one subject); otherwise it is refused, naming the
+  file. Which owner a section belongs to when a file holds several is left open on
+  purpose; until it is decided, such a file is ambiguous and refused.
+- The owner's own settings may sit in the entry (``setups.S.settings``) or as the
+  file's top-level ``settings``, not both.
 
-**Layers** for task ``t`` in mode ``m``, lowest first (:func:`resolve_layered`)::
+**Lookup by name.** Every tree file is loaded. Each name (``machines.M``,
+``setups.S``, ``subjects.s``, ``tasks.t``, ``procedures.p``) is defined in one tree
+file only; a name defined in two is refused, naming both files and lines. Overlays
+are not definitions: many owners' files may hold an overlay of ``tasks.t``. The run's
+arguments (setup, subject, task, mode; the machine from the setup and the host)
+select the entries by name, whichever file holds them, and select within the
+overlays of the selected owners. Because names are unique and overlays live in their
+owner's file, every key path of the tree is written by exactly one file.
 
-    package defaults[t]
-    tasks.t.settings       < tasks.t.modes.m   (package mode m, then the config's)
-    machines.M.settings    < machines.M.tasks.t.settings < machines.M.tasks.t.modes.m
-    setups.S.settings      < setups.S.tasks.t.settings   < setups.S.tasks.t.modes.m
-    subjects.s.settings    < subjects.s.tasks.t.settings < subjects.s.tasks.t.modes.m
-    run.settings           < run.tasks.t.settings        < -ts (request overrides)
+**Order of files.** Tree files first, then ``state/`` files (msw-written subject state
+and valve calibrations, applied over the hand-written values; two state files writing
+one key path are refused), then ``-f`` files in
+command-line order. ``-f`` files follow the same rules as tree files (definitions,
+owners, overlays, the single-owner rule) but may define names the tree defines: a
+later ``-f`` file overrides the same key path of the tree or of an earlier ``-f``
+file, and the value it replaced is kept (``history``) for provenance. The inherit
+marker (``<inherit>``) removes what an earlier file set at a key; in a tree file
+there is nothing earlier to remove, so it is meaningful in ``-f`` files only.
 
-A procedure follows the same shape with ``presets`` and ``procedures.p``; a check
-takes the owners' ``settings`` only.
+**What no later file may override.**
 
-**Mode selection** comes first: ``tasks.t.mode`` in any layer, the latest layer
-winning, then ``-m`` (the request's mode) over all of them. The chosen mode must be
-defined by the package or by a ``modes`` block of a layer taking part in the run.
-``preset`` works the same way for procedures.
+- Identity keys, the names and ids a run selects by (:func:`is_identity`): an
+  entity's ``id``, a setup's ``machine``, a subject's ``identity.subject_id``,
+  ``animal_id``, ``ear_tag`` and ``rfid``.
+- Measured state and calibrations (:func:`is_measured`): a subject's ``state`` and a
+  valve's ``calibration``. Only a ``state/`` file may replace them; a ``-f`` file may
+  carry them where nothing wrote them before (a run with no tree).
+- Service endpoints, tokens and secret references under a machine's ``services``:
+  refused in every file (:func:`check_endpoints`); they belong to the host file.
+
+Restating the value already in force is not an override. Removing an identity key
+or measured state with the inherit marker is refused like an override.
+
+Every other value may be overridden by any later level; :mod:`.layered_resolve`
+reports overrides of essential parameters instead of refusing them.
+
+**Internal shape.** The merged document (``LayeredConfig.raw``) holds each overlay
+under its owner (``("subjects", "subj-1", "tasks", "task-a", "settings", ...)``), so
+the resolve finds a level's blocks by path. Lines are kept at those paths; the key a
+provenance entry shows is the key as written in the file
+(:meth:`LayeredConfig.written_key`).
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Final, Literal
 
 from msw_plugin_api.sections import ClaimSet
 from pydantic import ValidationError
 
 from murineshiftwork.config.claims import (
     check_document,
-    check_settings,
     claim_set,
     entity_sections,
     file_fields,
-    run_claims_sha256,
-    used_claims,
 )
 from murineshiftwork.config.errors import (
     ConfigError,
     ConfigValidationError,
     SchemaVersionError,
-    UnknownNameError,
     UnresolvedReferenceError,
 )
-from murineshiftwork.config.frozen import FrozenDict
 from murineshiftwork.config.loader import (
     HOST_FILE_KEYS,
+    FragmentKind,
     LoadedConfig,
     _describe,
     _drop_orphan_state,
@@ -91,129 +118,119 @@ from murineshiftwork.config.loader import (
     locate,
     read_files,
     setup_findings,
-    source_label,
 )
 from murineshiftwork.config.merge import (
     History,
     KeyPath,
+    MergeEvent,
     deep_merge,
     get_path,
     to_jsonable,
-    to_pointer,
 )
 from murineshiftwork.config.models import (
-    BOX_ROLE,
     SCHEMA_VERSION,
     SECTIONS,
     ConfigDocument,
-    Procedure,
-    Subject,
-    Task,
+    _endpoint_keys,
 )
-from murineshiftwork.config.provenance import (
-    LeafProvenance,
-    Provenance,
-    Resolution,
-    ValueOrigin,
-    iter_payload_leaves,
-)
-from murineshiftwork.config.request import RunRequest
-from murineshiftwork.config.resolve import (
-    CLI_SET,
-    MSW_IO_DIST,
-    ReferenceLoader,
-    _check_roles,
-    _inline_device,
-    _installed_version,
-    _Label,
-    _pick,
-    _Rules,
-    _strict_json,
-    _task_version,
-    _Trace,
-    _validated_settings,
-    check_reference,
-    defaults_sha256,
-    file_reference_loader,
-    find_secrets,
-)
-from murineshiftwork.config.run import (
-    EntityRef,
-    Level,
-    ProcedureRef,
-    ResolvedMachine,
-    ResolvedRun,
-    RunSource,
-    TaskRef,
-)
-from murineshiftwork.config.settings import (
-    SettingsEnvelope,
-    check_envelope,
-    level_problem_keys,
-    level_problems,
-)
+from murineshiftwork.config.resolve import _strict_json, check_reference
+from murineshiftwork.config.run import RunSource
+from murineshiftwork.config.settings import SettingsEnvelope, check_envelope
 from murineshiftwork.config.strict_yaml import load_yaml, load_yaml_lines
 
-RUN = "run"
-LAYERED_SECTIONS = (*SECTIONS, RUN)
-"""Top-level sections of the master document; ``run`` from ``-f`` files only."""
+RUN: Final = "run"
+OWNER_SECTIONS: Final = ("machines", "setups", "subjects")
+"""Sections whose entries are owners: a run selects one of each by name."""
+OVERLAY_SECTIONS: Final = ("settings", "tasks", "procedures")
+"""Sections that are an owner's overlays in the owner's file."""
+LAYERED_SECTIONS: Final = (*SECTIONS, "settings", RUN)
+"""Top-level sections a fragment may hold."""
 
-CORE_KEYS: frozenset[str] = frozenset(SettingsEnvelope.model_fields) - {
-    "tasks",
-    "procedures",
-    "by_task",
-}
-"""Settings keys core owns; the same at every owner and inside a task's blocks."""
-
-OVERLAY_KEYS = frozenset({"settings", "tasks", "procedures"})
-
-OWNER_KEYS: Mapping[str, tuple[frozenset[str], frozenset[str]]] = {
-    "machines": (
-        frozenset({"id", "os", "paths", "services", "devices", "boxes"}),
-        OVERLAY_KEYS,
-    ),
-    "setups": (frozenset({"id", "machine", "uses"}), OVERLAY_KEYS),
-    "subjects": (
-        frozenset({"id", "identity", "state"}),
-        frozenset({"settings", "tasks"}),
-    ),
-    RUN: (frozenset(), OVERLAY_KEYS),
-}
-"""Per owner section: its entity keys and the overlays it may hold."""
-
-TASK_KEYS = frozenset({"version", "requires", "settings", "modes", "mode"})
-PROCEDURE_KEYS = frozenset({"requires", "settings", "presets", "preset"})
-OVERLAY_TASK_KEYS = frozenset({"settings", "modes", "mode"})
-OVERLAY_PROCEDURE_KEYS = frozenset({"settings", "presets", "preset"})
-RUN_TASK_KEYS = frozenset({"settings", "mode"})
-RUN_PROCEDURE_KEYS = frozenset({"settings", "preset"})
-
-_OWNER_LEVEL = {
+OWNER_LEVEL: Final[Mapping[str, str]] = {
     "machines": "machine",
     "setups": "setup",
     "subjects": "subject",
     RUN: RUN,
 }
 
+CORE_KEYS: Final[frozenset[str]] = frozenset(SettingsEnvelope.model_fields) - {
+    "tasks",
+    "procedures",
+    "by_task",
+}
+"""Settings keys core owns, the same at every level and inside a task's blocks."""
 
-# --- loading ---------------------------------------------------------------------
+RESERVED_TASK_KEYS: Final[frozenset[str]] = CORE_KEYS | {
+    "tasks",
+    "procedures",
+    "by_task",
+}
+"""Names a task's own key may not take: a task's block holds core keys and the task's
+keys side by side, so a task key of a core key's name could not be told apart."""
+
+TASK_KEYS: Final = frozenset({"version", "requires", "settings", "modes", "mode"})
+"""Keys of a task entry, a definition or an overlay alike."""
+PROCEDURE_KEYS: Final = frozenset({"requires", "settings", "presets", "preset"})
+"""Keys of a procedure entry, a definition or an overlay alike."""
+_NOT_IN_OWNER: Final = frozenset(
+    {"tasks", "procedures", "modes", "mode", "presets", "preset"}
+)
+
+IDENTITY_FIELDS: Final = frozenset({"subject_id", "animal_id", "ear_tag", "rfid"})
+"""Fields of a subject's ``identity`` that name the animal."""
+
+FragmentEntryKind = Literal["fragment", "reference"]
 
 
-@dataclass
-class LayeredConfig(LoadedConfig):
-    """A merged master document with where each value came from.
+def is_identity(path: KeyPath) -> bool:
+    """Whether ``path`` is an identity key: an owner's ``id``, a setup's
+    ``machine``, or a subject's ``identity`` field naming the animal."""
+    if len(path) == 3 and path[0] in OWNER_SECTIONS and path[2] == "id":
+        return True
+    if len(path) == 3 and path[0] == "setups" and path[2] == "machine":
+        return True
+    return (
+        len(path) >= 4
+        and path[0] == "subjects"
+        and path[2] == "identity"
+        and path[3] in IDENTITY_FIELDS
+    )
 
-    ``document`` holds the entity part only, validated by today's models (owner
-    settings with the core keys, tasks with ``version`` and ``requires``,
-    procedures with ``requires``); ``raw`` is the whole merged document as data,
-    overlays included. ``hashes`` is the sha256 of every file by label;
-    ``references`` the referenced files' text by path when the config came from a
-    bundle (``None`` when it came from a directory).
+
+def is_measured(path: KeyPath) -> bool:
+    """Whether ``path`` is measured state or a calibration: a subject's ``state``
+    or a valve's ``calibration``."""
+    if len(path) >= 3 and path[0] == "subjects" and path[2] == "state":
+        return True
+    return (
+        len(path) >= 7
+        and path[0] == "machines"
+        and path[2] == "boxes"
+        and path[4] == "valves"
+        and path[6] == "calibration"
+    )
+
+
+# --- one file ----------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class FileRole:
+    """What one fragment is, by its content and label.
+
+    Attributes:
+        label: the fragment's provenance label.
+        kind: ``tree``, ``state`` (msw-written) or ``cli`` (a ``-f`` file).
+        owners: every owner the file defines, as ``(section, name)``.
+        owner: the one owner whose overlays the file holds, or ``None``.
+        overlays: the overlay sections the file holds at the top level.
     """
 
-    raw: dict[str, Any] = field(default_factory=dict)
-    hashes: dict[str, str] = field(default_factory=dict)
-    references: dict[str, str] | None = None
+    label: str
+    kind: FragmentKind
+    owners: tuple[KeyPath, ...] = ()
+    owner: KeyPath | None = None
+    overlays: tuple[str, ...] = ()
 
 
 def check_layered_fragment(
@@ -248,11 +265,168 @@ def check_layered_fragment(
             f"{label}: unknown top-level keys {unknown}; allowed: "
             f"{list(LAYERED_SECTIONS)}"
         )
+    for key, value in body.items():
+        if value is not None and not isinstance(value, Mapping):
+            raise ConfigError(f"{label}: section {key!r} must be a mapping")
     if RUN in body and fragment_kind(label, source_id) != "cli":
         raise ConfigError(
             f"{label}: the run section belongs to the run's own -f files, not the tree"
         )
     return body
+
+
+def place_fragment(
+    label: str,
+    body: Mapping[str, Any],
+    kind: FragmentKind,
+    lines: Mapping[KeyPath, int] | None = None,
+) -> tuple[FileRole, dict[str, Any], dict[KeyPath, int]]:
+    """Tell what a checked fragment is and move its overlays under its owner.
+
+    Returns the file's role, the fragment in the document's internal shape (each
+    overlay section under the owner's entry) and its line map at those paths.
+    ``state/`` files are taken as written.
+
+    Raises:
+        ConfigError: one line naming the file, when the file holds overlay sections
+            and does not define exactly one owner, sets top-level ``settings`` with
+            no owner, writes the owner's settings twice, or nests an overlay under
+            an owner entry.
+    """
+    lines = dict(lines or {})
+    if kind == "state":
+        return FileRole(label, kind), dict(body), lines
+    owners = tuple(
+        (section, str(name))
+        for section in OWNER_SECTIONS
+        for name in (body.get(section) or {})
+    )
+    for section, name in owners:
+        entry = body[section][name]
+        if entry is not None and not isinstance(entry, Mapping):
+            raise ConfigError(f"{label}: {section}.{name} must be a mapping")
+        nested = sorted(str(k) for k in entry or {} if k in _NOT_IN_OWNER)
+        if nested:
+            raise ConfigError(
+                f"{label}: {section}.{name}.{nested[0]}: an owner's overlays are "
+                f"top-level sections of its file ({nested[0]}: ...), not nested "
+                "under the owner"
+            )
+    overlays = tuple(s for s in OVERLAY_SECTIONS if body.get(s))
+    if not overlays:
+        return FileRole(label, kind, owners), dict(body), lines
+    if not owners and "settings" in overlays:
+        raise ConfigError(
+            f"{label}: top-level settings apply to the file's owner, and the file "
+            "defines none (no machine, setup or subject)"
+        )
+    if not owners:
+        return FileRole(label, kind), dict(body), lines
+    if len(owners) != 1:
+        raise ConfigError(
+            f"{label}: a file with top-level overlay sections ({', '.join(overlays)}) "
+            f"must define exactly one machine, setup or subject; it defines "
+            f"{len(owners)}: {', '.join('.'.join(o) for o in owners)}"
+        )
+    owner = owners[0]
+    section, name = owner
+    raw_name = next(k for k in body[section] if str(k) == name)
+    entry = dict(body[section][raw_name] or {})
+    if "settings" in overlays and entry.get("settings"):
+        raise ConfigError(
+            f"{label}: the settings of {section}.{name} are written twice (in the "
+            "entry and as the file's top-level settings); write them once"
+        )
+    for overlay in overlays:
+        entry[overlay] = body[overlay]
+    placed = {k: v for k, v in body.items() if k not in overlays and k != section}
+    placed[section] = {
+        **{k: v for k, v in body[section].items() if k != raw_name},
+        raw_name: entry,
+    }
+    moved = {
+        (path if path[0] not in overlays else (*owner, *path)): line
+        for path, line in lines.items()
+    }
+    return FileRole(label, kind, owners, owner, overlays), placed, moved
+
+
+def defined_names(role: FileRole, body: Mapping[str, Any]) -> list[tuple[KeyPath, str]]:
+    """The names a tree file defines: its owners, and its task and procedure
+    entries when it has no owner (in an owner's file they are overlays)."""
+    out = [(owner, role.label) for owner in role.owners]
+    if not role.owners:
+        out += [
+            ((section, str(name)), role.label)
+            for section in ("tasks", "procedures")
+            for name in (body.get(section) or {})
+        ]
+    return out
+
+
+def check_unique_names(named: Iterable[tuple[KeyPath, str]], line_of: Any) -> None:
+    """Refuse a name that two tree files define.
+
+    Raises:
+        ConfigError: one line per name, naming both files and lines.
+    """
+    first: dict[KeyPath, str] = {}
+    problems = []
+    for name, label in named:
+        if name in first and first[name] != label:
+            problems.append(
+                f"{'.'.join(name)}: defined in {_at(first[name], name, line_of)} and "
+                f"{_at(label, name, line_of)}"
+            )
+        first.setdefault(name, label)
+    if problems:
+        raise ConfigError(
+            f"{len(problems)} names are defined in two tree files; each name "
+            "belongs in one file:\n  " + "\n  ".join(problems)
+        )
+
+
+def _at(label: str | None, path: KeyPath, line_of: Any) -> str:
+    line = line_of(label, path)
+    return f"{label or '?'}{f':{line}' if line else ''}"
+
+
+# --- the document --------------------------------------------------------------------
+
+
+@dataclass
+class LayeredConfig(LoadedConfig):
+    """A merged master document with where each value came from.
+
+    ``document`` holds the entity part only, validated by the document model (owners
+    without their settings and overlays, tasks with ``version`` and ``requires``,
+    procedures with ``requires``); ``raw`` is the whole merged document in the
+    internal shape (overlays under their owner). ``roles`` says what each file is;
+    ``hashes`` is the sha256 of every file by label. ``references`` holds the
+    referenced files' text by path when the config came from a bundle;
+    ``reference_root`` is where referenced files are read from when there is no
+    tree (``root`` is used when there is one).
+    """
+
+    raw: dict[str, Any] = field(default_factory=dict)
+    roles: dict[str, FileRole] = field(default_factory=dict)
+    hashes: dict[str, str] = field(default_factory=dict)
+    references: dict[str, str] | None = None
+    reference_root: Path | None = None
+
+    def written_key(self, label: str | None, path: KeyPath) -> KeyPath:
+        """The key path as written in file ``label`` of the internal ``path``: an
+        overlay's path without its owner prefix."""
+        role = self.roles.get(label or "")
+        if (
+            role is not None
+            and role.owner is not None
+            and path[:2] == role.owner
+            and len(path) > 2
+            and path[2] in role.overlays
+        ):
+            return path[2:]
+        return path
 
 
 def load_layered(
@@ -261,9 +435,13 @@ def load_layered(
     *,
     source: RunSource | None = None,
     claims: ClaimSet | None = None,
+    reference_root: str | Path | None = None,
 ) -> LayeredConfig:
-    """Load a config tree (or none, with ``root=None``) and ``-f`` files into one
-    master document.
+    """Load a config tree (or none, with ``root=None``) and the run's ``-f`` files
+    into one master document.
+
+    ``reference_root`` is where files referenced by devices (camera configs) are
+    read from when there is no tree; with a tree they are read from ``root``.
 
     Raises:
         ConfigError: as :func:`merge_layered`, and for unreadable files.
@@ -278,6 +456,7 @@ def load_layered(
         root=base,
         source=source,
         claims=claims,
+        reference_root=Path(reference_root) if reference_root is not None else None,
     )
 
 
@@ -290,41 +469,71 @@ def merge_layered(
     source: RunSource | None = None,
     claims: ClaimSet | None = None,
     references: dict[str, str] | None = None,
+    reference_root: Path | None = None,
 ) -> LayeredConfig:
-    """Merge parsed fragments into one master document and check its shape.
+    """Merge parsed fragments into one master document and check it.
 
     Order: tree files, then ``state/`` files, then ``-f`` files, each group in the
-    order given; a path defined by two tree files (or two state files) is refused.
+    order given (see the module docstring for the rules).
 
     Raises:
         SchemaVersionError: a fragment is not schema version 3.
-        ConfigError: a fragment is malformed or two tree files define one path.
-        ConfigValidationError: an overlay holds a key it may not hold, a settings
-            block does not validate, or the entity part does not validate; each
-            problem names its file and line.
+        ConfigError: a fragment is malformed, breaks the single-owner rule, two
+            tree files define one name, or a later file overrides an identity key,
+            measured state or a calibration.
+        ConfigValidationError: a block does not have the shape of its section, or
+            the entity part does not validate; each problem names its file and line.
     """
     source = source or RunSource()
-    checked = [
-        (label, check_layered_fragment(frag, label, source.id))
-        for label, frag in fragments
-    ]
     order = {"tree": 0, "state": 1, "cli": 2}
-    checked.sort(key=lambda item: order[fragment_kind(item[0], source.id)])
+    checked = sorted(
+        (
+            (label, check_layered_fragment(frag, label, source.id))
+            for label, frag in fragments
+        ),
+        key=lambda item: order[fragment_kind(item[0], source.id)],
+    )
     checked, orphans = _drop_orphan_state(checked, root or Path(), source.id)
-    check_exclusive(checked, lines, source.id)
+    roles: dict[str, FileRole] = {}
+    placed_lines: dict[str, dict[KeyPath, int]] = {}
+    placed: list[tuple[str, dict[str, Any]]] = []
+    named: list[tuple[KeyPath, str]] = []
+    for label, body in checked:
+        kind = fragment_kind(label, source.id)
+        role, internal, at = place_fragment(label, body, kind, (lines or {}).get(label))
+        roles[label], placed_lines[label] = role, at
+        placed.append((label, internal))
+        if kind == "tree":
+            named += defined_names(role, body)
+
+    def line_of(file: str | None, path: KeyPath) -> int | None:
+        by_path = placed_lines.get(file or "") or {}
+        for n in range(len(path), 0, -1):
+            if path[:n] in by_path:
+                return by_path[path[:n]]
+        return None
+
+    check_unique_names(named, line_of)
+    # state files hold no names; two of them writing one path is refused as in a tree
+    check_exclusive(
+        [(label, body) for label, body in placed if roles[label].kind == "state"],
+        lines,
+        source.id,
+    )
     raw: dict[str, Any] = {}
     sources: dict[KeyPath, str] = {}
     history: History[str] = {}
-    for label, body in checked:
+    events: list[MergeEvent[str]] = []
+    for label, body in placed:
         try:
             data = to_jsonable(body)
         except (TypeError, ValueError) as exc:
             raise ConfigError(f"{label}: {exc}") from exc
-        deep_merge(raw, data, sources, label, inherit="drop", history=history)
-
-    def line_of(file: str | None, path: KeyPath) -> int | None:
-        return ((lines or {}).get(file or "") or {}).get(path)
-
+        deep_merge(
+            raw, data, sources, label, inherit="drop", history=history, events=events
+        )
+    check_protected(raw, sources, history, events, line_of, source.id)
+    check_endpoints(raw, sources, line_of)
     problems = shape_problems(raw)
     if problems:
         raise ConfigValidationError(
@@ -342,7 +551,8 @@ def merge_layered(
     except ValidationError as exc:
         raise ConfigValidationError(_describe(exc, sources)) from exc
     claims = claim_set(claims)
-    findings = check_document(entities, claims) + setup_findings(entities)
+    checked_part = entity_document(raw, with_settings=True)
+    findings = check_document(checked_part, claims) + setup_findings(checked_part)
     errors = [f for f in findings if f.severity == "error"]
     if errors:
         raise ConfigValidationError(
@@ -356,19 +566,100 @@ def merge_layered(
         sources=sources,
         root=root,
         source=source,
-        files=[label for label, _ in checked],
+        files=[label for label, _ in placed],
         history=history,
+        events=events,
         lines={
             (label, path): line
-            for label, by_path in (lines or {}).items()
+            for label, by_path in placed_lines.items()
             for path, line in by_path.items()
         },
         claims=claims,
         warnings=[f for f in findings if f.severity == "warning"] + orphans,
         raw=raw,
+        roles=roles,
         hashes=dict(hashes or {}),
         references=references,
+        reference_root=reference_root,
     )
+
+
+def check_protected(
+    raw: Mapping[str, Any],
+    sources: Mapping[KeyPath, str],
+    history: History[str],
+    events: Sequence[MergeEvent[str]],
+    line_of: Any,
+    source_id: str | None = None,
+) -> None:
+    """Refuse a later file that overrides an identity key, measured state or a
+    calibration (see the module docstring).
+
+    Raises:
+        ConfigError: one line per override, naming both files and lines.
+    """
+    problems: list[str] = []
+
+    def check(path: KeyPath, old_label: str, value: Any, new_label: str) -> None:
+        where = (
+            f"(written in {_at(old_label, path, line_of)}, overridden in "
+            f"{_at(new_label, path, line_of)})"
+        )
+        if get_path(raw, path) == value:
+            return  # restating a value is not an override
+        if is_identity(path):
+            problems.append(
+                f"{'.'.join(path)}: an identity key cannot be overridden {where}"
+            )
+        elif is_measured(path) and fragment_kind(new_label, source_id) != "state":
+            problems.append(
+                f"{'.'.join(path)}: measured state and calibrations are written by "
+                f"msw in state/, not overridden by a config file {where}"
+            )
+
+    for leaf, replaced in history.items():
+        new_label = sources.get(leaf)
+        if new_label is None:
+            continue
+        for old in replaced:
+            if old.label != new_label:
+                check(old.path, old.label, old.value, new_label)
+    for event in events:
+        if event.action == "cleared" and (
+            is_identity(event.path) or is_measured(event.path)
+        ):
+            problems.append(
+                f"{'.'.join(event.path)}: cannot be removed with <inherit> "
+                f"(in {_at(event.label, event.path, line_of)})"
+            )
+    if problems:
+        raise ConfigError("\n".join(problems))
+
+
+def check_endpoints(
+    raw: Mapping[str, Any], sources: Mapping[KeyPath, str], line_of: Any
+) -> None:
+    """Refuse a service endpoint, token or secret reference in the config, naming
+    the file and line (the document model refuses them too, without the place).
+
+    Raises:
+        ConfigError: one line per key.
+    """
+    problems = []
+    for m_name, machine in (raw.get("machines") or {}).items():
+        services = machine.get("services") if isinstance(machine, Mapping) else None
+        for s_name, service in (services or {}).items():
+            for where in _endpoint_keys(
+                service, f"machines.{m_name}.services.{s_name}"
+            ):
+                path = tuple(where.split("."))
+                problems.append(
+                    f"{where}: endpoints and tokens belong in the host file "
+                    f"(~/.msw-machine.yaml) or --host-set, not the config (in "
+                    f"{_where(sources, line_of, path)})"
+                )
+    if problems:
+        raise ConfigError("\n".join(problems))
 
 
 def _where(sources: Mapping[KeyPath, str], line_of: Any, path: KeyPath) -> str:
@@ -376,15 +667,21 @@ def _where(sources: Mapping[KeyPath, str], line_of: Any, path: KeyPath) -> str:
     return f"{file or '?'}{f':{line}' if line else ''}"
 
 
-def entity_document(raw: Mapping[str, Any]) -> dict[str, Any]:
-    """The part of a master document today's models validate: entities, owner
-    settings (core keys), task ``version`` and ``requires``, procedure
-    ``requires``. Overlays and ``run`` are left out."""
+def entity_document(
+    raw: Mapping[str, Any], *, with_settings: bool = False
+) -> dict[str, Any]:
+    """The part of a master document the document model validates: owners without
+    overlays (and without settings, unless ``with_settings``), tasks with
+    ``version`` and ``requires``, procedures with ``requires``.
+
+    Owner settings are typed by :func:`shape_problems` instead: the document model
+    would also apply the per-level key rules, which the layered model drops.
+    """
     out: dict[str, Any] = {}
-    for section in ("machines", "setups", "subjects"):
-        entity_keys = OWNER_KEYS[section][0] | {"settings"}
+    drop = set(OVERLAY_SECTIONS) - ({"settings"} if with_settings else set())
+    for section in OWNER_SECTIONS:
         out[section] = {
-            name: {k: v for k, v in entity.items() if k in entity_keys}
+            name: {k: v for k, v in entity.items() if k not in drop}
             for name, entity in (raw.get(section) or {}).items()
             if isinstance(entity, Mapping)
         }
@@ -402,676 +699,127 @@ def entity_document(raw: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def shape_problems(raw: Mapping[str, Any]) -> list[tuple[KeyPath, str]]:
-    """Every key the overlay whitelist refuses, and every settings block that does
-    not validate, as ``(key path, message)``."""
+    """Every block that does not have the shape of its section, as ``(key path,
+    message)``.
+
+    The shape is the same wherever a section appears (definition, any owner's
+    overlay, ``run``): a task entry holds :data:`TASK_KEYS`, a procedure entry
+    :data:`PROCEDURE_KEYS`; an owner's settings hold core keys; a task's settings
+    and mode blocks hold core keys and the task's own keys, never a nested
+    ``tasks``, ``procedures`` or ``by_task``. Core keys are typed by the settings
+    envelope. Which level sets which key is not restricted.
+    """
     out: list[tuple[KeyPath, str]] = []
 
-    def keys_of(value: Any, path: KeyPath, allowed: frozenset[str], what: str) -> bool:
-        if not isinstance(value, Mapping):
-            out.append((path, f"{'.'.join(path)}: {what} must be a mapping"))
-            return False
-        for key in value:
-            if key not in allowed:
-                out.append(
-                    (
-                        (*path, str(key)),
-                        f"{'.'.join((*path, str(key)))}: {what} cannot hold "
-                        f"{key!r} (allowed: {', '.join(sorted(allowed))})",
-                    )
-                )
-        return True
+    def dotted(path: KeyPath) -> str:
+        return ".".join(path)
 
-    def core(value: Any, path: KeyPath, level: str) -> None:
-        if not isinstance(value, Mapping):
-            out.append((path, f"{'.'.join(path)}: settings must be a mapping"))
+    def mapping(value: Any, path: KeyPath) -> bool:
+        if value is None or isinstance(value, Mapping):
+            return True
+        out.append((path, f"{dotted(path)}: must be a mapping"))
+        return False
+
+    def envelope(block: Mapping[str, Any], path: KeyPath) -> None:
+        core = {k: v for k, v in block.items() if k in CORE_KEYS}
+        if not core:
             return
-        extra = sorted(str(k) for k in value if k not in CORE_KEYS)
-        for key in extra:
-            out.append(
-                (
-                    (*path, key),
-                    f"{'.'.join((*path, key))}: not a core settings key; a task's "
-                    "keys go under <owner>.tasks.<task>.settings",
-                )
-            )
-        block = {k: v for k, v in value.items() if k in CORE_KEYS}
-        _envelope(block, path, level, out)
+        try:
+            check_envelope(core)
+        except ValueError as exc:
+            out.append((path, f"{dotted(path)}: {exc}"))
 
-    def task_block(value: Any, path: KeyPath, level: str) -> None:
-        if not isinstance(value, Mapping):
-            out.append((path, f"{'.'.join(path)}: must be a mapping"))
+    def owner_settings(value: Any, path: KeyPath) -> None:
+        if not mapping(value, path) or not value:
+            return
+        for key in sorted(str(k) for k in value if k not in CORE_KEYS):
+            hint = (
+                "a task's or procedure's keys go in the owner's file under "
+                "tasks.<task>.settings or procedures.<name>.settings"
+                if key in ("tasks", "procedures", "by_task")
+                else f"core keys: {', '.join(sorted(CORE_KEYS))}"
+            )
+            out.append(
+                ((*path, key), f"{dotted((*path, key))}: not a core key; {hint}")
+            )
+        envelope(value, path)
+
+    def task_block(value: Any, path: KeyPath) -> None:
+        if not mapping(value, path) or not value:
             return
         for key in ("tasks", "procedures", "by_task"):
             if key in value:
                 out.append(
                     (
                         (*path, key),
-                        f"{'.'.join((*path, key))}: no overlay inside an overlay; "
-                        "a task's block holds core keys and the task's own keys",
+                        f"{dotted((*path, key))}: a task's block holds core keys and "
+                        "the task's own keys, never another block",
                     )
                 )
-        block = {k: v for k, v in value.items() if k in CORE_KEYS}
-        _envelope(block, path, level, out)
+        envelope(value, path)
 
-    def flat_block(value: Any, path: KeyPath) -> None:
-        if not isinstance(value, Mapping):
-            out.append((path, f"{'.'.join(path)}: must be a mapping"))
-
-    def task_entry(
-        value: Any, path: KeyPath, allowed: frozenset[str], level: str
-    ) -> None:
-        if not keys_of(value, path, allowed, "a task entry"):
-            return
-        if "settings" in value:
-            task_block(value["settings"], (*path, "settings"), level)
-        for mode, block in (value.get("modes") or {}).items():
-            task_block(
-                block, (*path, "modes", str(mode)), "mode" if level == "task" else level
+    def entry_keys(value: Any, path: KeyPath, allowed: frozenset[str]) -> bool:
+        if not mapping(value, path) or not value:
+            return False
+        for key in sorted(str(k) for k in value if k not in allowed):
+            out.append(
+                (
+                    (*path, key),
+                    f"{dotted((*path, key))}: unknown key (an entry of "
+                    f"{path[-2]} holds {', '.join(sorted(allowed))})",
+                )
             )
-        if "mode" in value and not isinstance(value["mode"], str | None):
-            out.append(((*path, "mode"), f"{'.'.join((*path, 'mode'))}: a mode name"))
+        return True
 
-    def procedure_entry(value: Any, path: KeyPath, allowed: frozenset[str]) -> None:
-        if not keys_of(value, path, allowed, "a procedure entry"):
+    def task_entry(value: Any, path: KeyPath) -> None:
+        if not entry_keys(value, path, TASK_KEYS):
             return
-        if "settings" in value:
-            flat_block(value["settings"], (*path, "settings"))
-        for preset, block in (value.get("presets") or {}).items():
-            flat_block(block, (*path, "presets", str(preset)))
+        task_block(value.get("settings"), (*path, "settings"))
+        if mapping(value.get("modes"), (*path, "modes")):
+            for mode, block in (value.get("modes") or {}).items():
+                task_block(block, (*path, "modes", str(mode)))
+        if not isinstance(value.get("mode"), str | None):
+            out.append(((*path, "mode"), f"{dotted((*path, 'mode'))}: a mode name"))
 
-    for name, task in (raw.get("tasks") or {}).items():
-        task_entry(task, ("tasks", name), TASK_KEYS, "task")
-    for name, proc in (raw.get("procedures") or {}).items():
-        procedure_entry(proc, ("procedures", name), PROCEDURE_KEYS)
-    for section in ("machines", "setups", "subjects", RUN):
-        entities_keys, overlays = OWNER_KEYS[section]
-        level = _OWNER_LEVEL[section]
-        if section == RUN:
-            owners: Mapping[str | None, Any] = {None: raw[RUN]} if RUN in raw else {}
-        else:
-            owners = raw.get(section) or {}
-        for name, owner in owners.items():
-            path: KeyPath = (section,) if name is None else (section, name)
-            if not keys_of(owner, path, entities_keys | overlays, f"{section} entry"):
-                continue
-            if section == RUN and "settings" in owner:
-                core(owner["settings"], (*path, "settings"), level)
-            task_keys = RUN_TASK_KEYS if section == RUN else OVERLAY_TASK_KEYS
-            proc_keys = RUN_PROCEDURE_KEYS if section == RUN else OVERLAY_PROCEDURE_KEYS
-            for t, entry in (owner.get("tasks") or {}).items():
-                task_entry(entry, (*path, "tasks", t), task_keys, level)
-            for p, entry in (owner.get("procedures") or {}).items():
-                procedure_entry(entry, (*path, "procedures", p), proc_keys)
-            if section != RUN and "settings" in owner:
-                # typed by today's models too; checked here for the core-only rule
-                settings = owner["settings"]
-                if isinstance(settings, Mapping):
-                    for key in sorted(str(k) for k in settings if k not in CORE_KEYS):
-                        out.append(
-                            (
-                                (*path, "settings", key),
-                                f"{'.'.join((*path, 'settings', key))}: not a core "
-                                f"settings key; a task's or procedure's keys go under "
-                                f"{'.'.join(path)}.tasks.<task>.settings or "
-                                f".procedures.<name>.settings",
-                            )
-                        )
+    def procedure_entry(value: Any, path: KeyPath) -> None:
+        if not entry_keys(value, path, PROCEDURE_KEYS):
+            return
+        mapping(value.get("settings"), (*path, "settings"))
+        if mapping(value.get("presets"), (*path, "presets")):
+            for preset, block in (value.get("presets") or {}).items():
+                mapping(block, (*path, "presets", str(preset)))
+        if not isinstance(value.get("preset"), str | None):
+            out.append(
+                ((*path, "preset"), f"{dotted((*path, 'preset'))}: a preset name")
+            )
+
+    def holder(value: Mapping[str, Any], path: KeyPath) -> None:
+        for name, entry in (value.get("tasks") or {}).items():
+            task_entry(entry, (*path, "tasks", str(name)))
+        for name, entry in (value.get("procedures") or {}).items():
+            procedure_entry(entry, (*path, "procedures", str(name)))
+
+    holder(raw, ())
+    for section in OWNER_SECTIONS:
+        for name, owner in (raw.get(section) or {}).items():
+            if isinstance(owner, Mapping):
+                owner_settings(owner.get("settings"), (section, name, "settings"))
+                holder(owner, (section, name))
+    run = raw.get(RUN)
+    if isinstance(run, Mapping):
+        for key in sorted(str(k) for k in run if k not in OVERLAY_SECTIONS):
+            out.append(
+                (
+                    (RUN, key),
+                    f"run.{key}: unknown key (run holds {', '.join(OVERLAY_SECTIONS)})",
+                )
+            )
+        owner_settings(run.get("settings"), (RUN, "settings"))
+        holder(run, (RUN,))
     return out
 
 
-def _envelope(
-    block: Mapping[str, Any], path: KeyPath, level: str, out: list[tuple[KeyPath, str]]
-) -> None:
-    if not block:
-        return
-    try:
-        check_envelope(block)
-    except ValueError as exc:
-        out.append((path, f"{'.'.join(path)}: {exc}"))
-    for key, message in level_problem_keys(block, level):
-        out.append(((*path, *key), f"{'.'.join(path)}: {message}"))
-
-
-# --- resolving -------------------------------------------------------------------
-
-
-@dataclass
-class _Layer:
-    """One layer: payload-shaped settings and where each leaf was written."""
-
-    level: Level
-    kind: str  # package, config, request
-    settings: Mapping[str, Any]
-    doc_key: Callable[[KeyPath], KeyPath]
-    origin: str | None = None
-
-    def label(self, trace: _Trace) -> Callable[[KeyPath], _Label]:
-        def label(leaf: KeyPath) -> _Label:
-            key = self.doc_key(leaf)
-            if self.kind == "config":
-                return trace.config(self.level, key)
-            return _Label(
-                ValueOrigin(
-                    kind=self.kind,  # type: ignore[arg-type]
-                    level=self.level,
-                    origin=self.origin,
-                    key=to_pointer(key),
-                )
-            )
-
-        return label
-
-
-def _present(raw: Mapping[str, Any], path: KeyPath) -> tuple[bool, Any]:
-    cur: Any = raw
-    for key in path:
-        if not isinstance(cur, Mapping) or key not in cur:
-            return False, None
-        cur = cur[key]
-    return True, cur
-
-
-def _task_layer(level: Level, block: Any, prefix: KeyPath, task: str) -> _Layer | None:
-    """A task's block (core keys and the task's keys side by side) in payload shape:
-    core keys at the top, the task's keys under ``tasks.<task>``."""
-    if not block:
-        return None
-    settings: dict[str, Any] = {}
-    own: dict[str, Any] = {}
-    for key, value in block.items():
-        (settings if key in CORE_KEYS else own)[key] = value
-    if own:
-        settings["tasks"] = {task: own}
-
-    def doc_key(leaf: KeyPath) -> KeyPath:
-        if leaf[:2] == ("tasks", task):
-            return (*prefix, *leaf[2:])
-        return (*prefix, *leaf)
-
-    return _Layer(level, "config", settings, doc_key)
-
-
-def _flat_layer(
-    level: Level,
-    kind: str,
-    block: Any,
-    prefix: KeyPath,
-    procedure: str,
-    origin: str | None = None,
-) -> _Layer | None:
-    """A procedure's flat block, nested at ``procedures.<p>`` as the payload holds it."""
-    if not block:
-        return None
-    return _Layer(
-        level,
-        kind,
-        {"procedures": {procedure: block}},
-        lambda leaf: (*prefix, *leaf[2:]),
-        origin,
-    )
-
-
-def _plain_layer(
-    level: Level, kind: str, block: Any, prefix: KeyPath, origin: str | None = None
-) -> _Layer | None:
-    if not block:
-        return None
-    return _Layer(level, kind, block, lambda leaf: (*prefix, *leaf), origin)
-
-
-def select(
-    raw: Mapping[str, Any],
-    owners: Sequence[tuple[Level, KeyPath]],
-    section: str,
-    name: str,
-    key: str,
-    requested: str | None,
-) -> tuple[str | None, KeyPath | None]:
-    """Pick a task's mode (or a procedure's preset) before any value is merged.
-
-    ``<section>.<name>.<key>`` in the document, then the same key in each owner's
-    overlay, then the request: the latest one given wins. Returns the choice and
-    the document path that made it (``None`` for the request or no choice).
-    """
-    chosen: str | None = None
-    where: KeyPath | None = None
-    for path in [(section, name, key)] + [
-        (*owner, section, name, key) for _, owner in owners
-    ]:
-        found, value = _present(raw, path)
-        if found:
-            chosen, where = value, path
-    if requested is not None:
-        chosen, where = requested, None
-    return chosen, where
-
-
-def resolve_layered(
-    config: LayeredConfig,
-    request: RunRequest,
-    *,
-    package_defaults: Mapping[str, Any] | None = None,
-    package_modes: Mapping[str, Mapping[str, Any]] | None = None,
-    package_presets: Mapping[str, Mapping[str, Any]] | None = None,
-    task_version: int | None = None,
-    package_versions: Mapping[str, str] | None = None,
-    package: str | None = None,
-    known_tasks: Iterable[str] = (),
-    known_procedures: Iterable[str] = (),
-    source: RunSource | None = None,
-    resolved_by: str = "local",
-    load_reference: ReferenceLoader | None = None,
-    claims: ClaimSet | None = None,
-) -> Resolution:
-    """Resolve one request against a master document by the run's layer order.
-
-    Takes the same arguments as :func:`~.resolve.resolve`, plus ``package_modes``
-    (the task package's modes, in the payload shape of ``package_defaults``).
-    Returns the same :class:`~.provenance.Resolution`.
-
-    Raises:
-        ConfigError: for ``level_overrides`` in the request (``-f`` files reach
-            any level instead), and as :func:`~.resolve.resolve`.
-        UnknownNameError: a mode or preset chosen in any layer is defined nowhere,
-            and as :func:`~.resolve.resolve`.
-    """
-    doc, raw = config.document, config.raw
-    trace = None
-    source = source or config.source
-    if load_reference is None:
-        if config.references is not None:
-            load_reference = bundle_reference_loader(config.references)
-        elif config.root is not None:
-            load_reference = file_reference_loader(config.root)
-    claims = claims or config.claims
-    claims = claim_set(claims) if claims is None else claims
-    if request.level_overrides:
-        raise ConfigError(
-            "level overrides are not part of the layered model; an -f file sets a "
-            "value at any owner instead"
-        )
-
-    setup_name = request.setup
-    setup_cfg = _pick(doc.setups, setup_name, "setup")
-    machine_name = setup_cfg.machine
-    machine_cfg = _pick(
-        doc.machines, machine_name, f"machine (of setup {setup_name!r})"
-    )
-    m_path: KeyPath = ("machines", machine_name)
-    s_path: KeyPath = ("setups", setup_name)
-    owners: list[tuple[Level, KeyPath]] = [("machine", m_path), ("setup", s_path)]
-    known = {
-        "tasks": set(doc.tasks) | set(known_tasks),
-        "procedures": set(doc.procedures) | set(known_procedures),
-    }
-
-    task: str | None = None
-    procedure: str | None = None
-    subject_cfg: Subject | None = None
-    version_used: int | None = None
-    requires: list[str] = []
-    defaults_hash: str | None = None
-    layers: list[_Layer | None] = []
-    choice: str | None = None
-    choice_at: KeyPath | None = None
-    pkg_name = request.task or request.procedure or ""
-    pkg_origin = f"pkg:{pkg_name}"
-    if package is not None:
-        dist_version = (package_versions or {}).get(package)
-        pkg_origin = (
-            f"pkg:{package}=={dist_version}:{pkg_name}"
-            if dist_version
-            else f"pkg:{package}:{pkg_name}"
-        )
-
-    if request.kind == "session":
-        assert request.task is not None and request.subject is not None
-        task = request.task
-        subject_cfg = _pick(doc.subjects, request.subject, "subject")
-        owners.append(("subject", ("subjects", request.subject)))
-        if known_tasks and task not in known["tasks"]:
-            raise UnknownNameError(f"unknown task {task!r}")
-        known["tasks"].add(task)
-        owners.append(("run", (RUN,)))
-        task_cfg = doc.tasks.get(task, Task())
-        version_used = _task_version(task, task_cfg, task_version)
-        requires = list(task_cfg.requires)
-        choice, choice_at = select(raw, owners, "tasks", task, "mode", request.mode)
-        defined = set(package_modes or {}) | set(
-            get_path(raw, ("tasks", task, "modes")) or {}
-        )
-        for _, owner in owners:
-            defined |= set(get_path(raw, (*owner, "tasks", task, "modes")) or {})
-        if choice is not None and choice not in defined:
-            at = ".".join(choice_at) if choice_at else "the request"
-            raise UnknownNameError(
-                f"task {task!r} has no mode {choice!r} (chosen by {at}; "
-                f"modes: {sorted(defined)})"
-            )
-        defaults = _validated_settings(package_defaults, "package defaults")
-        t_path: KeyPath = ("tasks", task)
-        layers.append(_plain_layer("defaults", "package", defaults, (), pkg_origin))
-        layers.append(
-            _task_layer(
-                "task",
-                get_path(raw, (*t_path, "settings")),
-                (*t_path, "settings"),
-                task,
-            )
-        )
-        if choice is not None:
-            pkg_mode = (package_modes or {}).get(choice)
-            layers.append(
-                _plain_layer("mode", "package", pkg_mode, ("modes", choice), pkg_origin)
-            )
-            layers.append(
-                _task_layer(
-                    "mode",
-                    get_path(raw, (*t_path, "modes", choice)),
-                    (*t_path, "modes", choice),
-                    task,
-                )
-            )
-        for level, owner in owners:
-            layers.append(
-                _plain_layer(
-                    level,
-                    "config",
-                    get_path(raw, (*owner, "settings")),
-                    (*owner, "settings"),
-                )
-            )
-            o_task = (*owner, "tasks", task)
-            layers.append(
-                _task_layer(
-                    level,
-                    get_path(raw, (*o_task, "settings")),
-                    (*o_task, "settings"),
-                    task,
-                )
-            )
-            if choice is not None and owner != (RUN,):
-                layers.append(
-                    _task_layer(
-                        level,
-                        get_path(raw, (*o_task, "modes", choice)),
-                        (*o_task, "modes", choice),
-                        task,
-                    )
-                )
-        if defaults is not None:
-            defaults_hash = defaults_sha256(defaults)
-    elif request.kind == "procedure":
-        assert request.procedure is not None
-        procedure = request.procedure
-        if procedure not in known["procedures"]:
-            raise UnknownNameError(
-                f"unknown procedure {procedure!r} (defined: {sorted(known['procedures'])})"
-            )
-        owners.append(("run", (RUN,)))
-        proc_cfg = doc.procedures.get(procedure, Procedure())
-        requires = list(proc_cfg.requires)
-        p_path: KeyPath = ("procedures", procedure)
-        choice, choice_at = select(
-            raw, owners, "procedures", procedure, "preset", request.preset
-        )
-        defined = set(package_presets or {}) | set(
-            get_path(raw, (*p_path, "presets")) or {}
-        )
-        for _, owner in owners:
-            defined |= set(
-                get_path(raw, (*owner, "procedures", procedure, "presets")) or {}
-            )
-        if choice is not None and choice not in defined:
-            at = ".".join(choice_at) if choice_at else "the request"
-            raise UnknownNameError(
-                f"procedure {procedure!r} has no preset {choice!r} (chosen by {at}; "
-                f"presets: {sorted(defined)})"
-            )
-        layers.append(
-            _flat_layer(
-                "defaults", "package", package_defaults, (), procedure, pkg_origin
-            )
-        )
-        layers.append(
-            _flat_layer(
-                "procedure",
-                "config",
-                get_path(raw, (*p_path, "settings")),
-                (*p_path, "settings"),
-                procedure,
-            )
-        )
-        if choice is not None:
-            layers.append(
-                _flat_layer(
-                    "preset",
-                    "package",
-                    (package_presets or {}).get(choice),
-                    ("presets", choice),
-                    procedure,
-                    pkg_origin,
-                )
-            )
-            layers.append(
-                _flat_layer(
-                    "preset",
-                    "config",
-                    get_path(raw, (*p_path, "presets", choice)),
-                    (*p_path, "presets", choice),
-                    procedure,
-                )
-            )
-        for level, owner in owners:
-            layers.append(
-                _plain_layer(
-                    level,
-                    "config",
-                    get_path(raw, (*owner, "settings")),
-                    (*owner, "settings"),
-                )
-            )
-            o_proc = (*owner, "procedures", procedure)
-            layers.append(
-                _flat_layer(
-                    level,
-                    "config",
-                    get_path(raw, (*o_proc, "settings")),
-                    (*o_proc, "settings"),
-                    procedure,
-                )
-            )
-            if choice is not None and owner != (RUN,):
-                layers.append(
-                    _flat_layer(
-                        level,
-                        "config",
-                        get_path(raw, (*o_proc, "presets", choice)),
-                        (*o_proc, "presets", choice),
-                        procedure,
-                    )
-                )
-        if package_defaults is not None or package_presets is not None:
-            defaults_hash = defaults_sha256(
-                {"settings": package_defaults or {}, "presets": package_presets or {}}
-            )
-    else:
-        owners.append(("run", (RUN,)))
-        for level, owner in owners:
-            layers.append(
-                _plain_layer(
-                    level,
-                    "config",
-                    get_path(raw, (*owner, "settings")),
-                    (*owner, "settings"),
-                )
-            )
-    if request.overrides:
-        problems = level_problems(request.overrides, "run")
-        if problems:
-            raise ConfigError("; ".join(problems))
-        layers.append(
-            _plain_layer("run", "request", request.overrides, ("overrides",), CLI_SET)
-        )
-
-    # every overlay of a taking-part owner names a known task or procedure
-    for _, owner in owners:
-        for key in ("tasks", "procedures"):
-            unknown = sorted(set(get_path(raw, (*owner, key)) or {}) - known[key])
-            if unknown:
-                raise UnknownNameError(
-                    f"{'.'.join(owner)}.{key} names unknown {key} {unknown} "
-                    f"(known: {sorted(known[key])})"
-                )
-
-    _check_roles(
-        setup_name,
-        setup_cfg.uses,
-        task or procedure or "check",
-        requires,
-        machine_cfg,
-        calibrated=request.kind == "session",
-    )
-
-    trace = _Trace(config.sources, config.history, config.line, pkg_origin)
-    settings: dict[str, Any] = {}
-    settings_label: dict[KeyPath, _Label] = {}
-    settings_history: History[_Label] = {}
-    for layer in layers:
-        if layer is None:
-            continue
-        deep_merge(
-            settings,
-            to_jsonable(layer.settings),
-            settings_label,
-            layer.label(trace),
-            inherit="keep",
-            history=settings_history,
-        )
-    if task is not None:
-        settings.setdefault("tasks", {}).setdefault(task, {})
-    if procedure is not None:
-        settings.setdefault("procedures", {}).setdefault(procedure, {})
-    claim_errors = [
-        str(f) for f in check_settings(settings, claims) if f.severity == "error"
-    ]
-    if claim_errors:
-        raise ConfigError("; ".join(claim_errors))
-
-    devices: dict[str, Any] = {}
-    boxes: dict[str, Any] = {}
-    inlined: dict[KeyPath, str] = {}
-    for role, name in setup_cfg.uses.items():
-        if role == BOX_ROLE:
-            boxes[name] = machine_cfg.boxes[name].model_dump(
-                mode="json", exclude_unset=True
-            )
-        elif name not in devices:
-            devices[name] = _inline_device(
-                name,
-                machine_cfg.devices[name].model_dump(mode="json", exclude_unset=True),
-                load_reference,
-                claims,
-                inlined,
-            )
-    services = to_jsonable(machine_cfg.services)
-    secrets = sorted(
-        set(find_secrets(settings).values())
-        | set(find_secrets(devices).values())
-        | set(find_secrets(services).values())
-    )
-    packages = {MSW_IO_DIST: _installed_version(MSW_IO_DIST)}
-    used = used_claims(claims, {"devices": devices, "services": services}, settings)
-    packages.update({c.owner: c.version for c in used if c.owner and c.version})
-    packages.update(package_versions or {})
-
-    session: dict[str, Any] = {}
-    if subject_cfg is not None:
-        assert request.subject is not None and task is not None
-        session = {
-            "subject": EntityRef(name=request.subject, id=subject_cfg.id),
-            "task": TaskRef(name=task, version=version_used),
-            "state": to_jsonable(subject_cfg.state.tasks.get(task, {})),
-            "state_revision": subject_cfg.state.revision(),
-            "identity": subject_cfg.identity.model_dump(
-                mode="json", exclude_unset=True
-            ),
-        }
-    run = ResolvedRun(
-        kind=request.kind,
-        run_id=request.run_id,
-        container=request.container,
-        parent_run_id=request.parent_run_id,
-        group=request.group,
-        source=source,
-        resolved_by=resolved_by,
-        machine=ResolvedMachine(
-            name=machine_name,
-            id=machine_cfg.id,
-            os=machine_cfg.os,
-            paths=machine_cfg.paths,
-            services=services,
-        ),
-        setup=EntityRef(name=setup_name, id=setup_cfg.id),
-        mode=choice if request.kind == "session" else None,
-        procedure=(
-            None if procedure is None else ProcedureRef(name=procedure, preset=choice)
-        ),
-        checks=request.checks,
-        requires=tuple(requires),
-        uses=dict(setup_cfg.uses),
-        devices=devices,
-        boxes=boxes,
-        settings=settings,
-        secrets_required=tuple(secrets),
-        packages=packages,
-        defaults_sha256=defaults_hash,
-        claims_sha256=run_claims_sha256(used),
-        **session,
-    ).with_hash()
-
-    rules = _Rules(
-        trace=trace,
-        settings_label=settings_label,
-        settings_history=settings_history,
-        inlined=inlined,
-        source_id=source.id,
-        m_path=m_path,
-        s_path=s_path,
-        task=task,
-        subject=request.subject,
-        procedure=procedure,
-        task_version_given=task_version is not None,
-    )
-    entries = {
-        to_pointer(path): rules.leaf(path)
-        for path, _ in iter_payload_leaves(
-            run.model_dump(mode="json", exclude={"provenance"})
-        )
-    }
-    for pointer, leaf in entries.items():
-        # written by no file: a model default (an empty ``paths``, no state yet)
-        if leaf.origin.kind == "config" and leaf.origin.file is None:
-            entries[pointer] = LeafProvenance(
-                origin=ValueOrigin(
-                    kind="model",
-                    level="defaults",
-                    origin="model:default",
-                    key=leaf.origin.key,
-                ),
-                overrode=leaf.overrode,
-            )
-    if choice_at is not None:
-        pointer = "/mode" if request.kind == "session" else "/procedure/preset"
-        chosen_by: Any = _OWNER_LEVEL.get(choice_at[0], "task" if task else "procedure")
-        label = trace.config(chosen_by, choice_at)
-        entries[pointer] = LeafProvenance(origin=label.origin, overrode=label.beaten)
-    provenance = Provenance(entries)
-    run = run.model_copy(update={"provenance": FrozenDict(provenance.winners())})
-    return Resolution(run, provenance)
-
-
-# --- source bundle ---------------------------------------------------------------
+# --- source bundle -------------------------------------------------------------------
 
 
 def _sha(text: str) -> str:
@@ -1083,43 +831,51 @@ def bundle_entries(
     extra_files: Sequence[str | Path] = (),
     *,
     references: Iterable[str] = (),
+    reference_root: str | Path | None = None,
     source_id: str | None = None,
     only: Iterable[str] | None = None,
 ) -> list[dict[str, str]]:
-    """The source bundle of a tree and ``-f`` files: ``{label, sha256, text}`` per
-    file, in load order, then the referenced files (``references``, paths relative
-    to the root, labelled by that path). ``text`` is the file's bytes as UTF-8, a
-    BOM included, so ``sha256`` of the text is the file's hash.
+    """The source bundle of a tree and ``-f`` files.
 
-    ``only`` keeps just the labels named (a per-run bundle).
+    One entry per file, ``{label, kind, sha256, text}``: the fragments in load order
+    (``kind: fragment``), then the referenced files (``references``, paths relative
+    to the root, or to ``reference_root`` when there is no tree; ``kind:
+    reference``, labelled by that path). ``text`` is the file's bytes as UTF-8, a
+    BOM included, so the sha256 of the text is the file's hash. ``only`` keeps just
+    the labels named (a per-run bundle, :func:`contributing_files`).
     """
     base = Path(root) if root is not None else None
+    ref_base = (
+        base
+        if base is not None
+        else (Path(reference_root) if reference_root is not None else None)
+    )
     keep = set(only) if only is not None else None
     out: list[dict[str, str]] = []
-    for label, path in labelled_files(base, extra_files, source_id):
-        if keep is not None and label not in keep:
-            continue
+
+    def entry(label: str, kind: FragmentEntryKind, path: Path) -> dict[str, str]:
         data = path.read_bytes()
-        out.append(
-            {
-                "label": label,
-                "sha256": hashlib.sha256(data).hexdigest(),
-                "text": data.decode("utf-8"),
-            }
+        return {
+            "label": label,
+            "kind": kind,
+            "sha256": hashlib.sha256(data).hexdigest(),
+            "text": data.decode("utf-8"),
+        }
+
+    for label, path in labelled_files(base, extra_files, source_id):
+        if keep is None or label in keep:
+            out.append(entry(label, "fragment", path))
+    wanted = sorted(set(references))
+    if wanted and ref_base is None:
+        raise UnresolvedReferenceError(
+            "referenced files need a root to be read from: a tree or reference_root"
         )
-    for reference in sorted(set(references)):
+    for reference in wanted:
         if keep is not None and reference not in keep:
             continue
-        assert base is not None
+        assert ref_base is not None
         rel = check_reference(reference)
-        data = base.joinpath(*rel.parts).read_bytes()
-        out.append(
-            {
-                "label": reference,
-                "sha256": hashlib.sha256(data).hexdigest(),
-                "text": data.decode("utf-8"),
-            }
-        )
+        out.append(entry(reference, "reference", ref_base.joinpath(*rel.parts)))
     return out
 
 
@@ -1132,13 +888,6 @@ def bundle(
     return json.dumps(bundle_entries(root, extra_files, **kw), ensure_ascii=False)
 
 
-def _is_fragment(label: str, source_id: str | None) -> bool:
-    if label.startswith("cli:-f["):
-        return True
-    bare = label.removeprefix(f"{source_id}:") if source_id else label
-    return bare.split("/", 1)[0] in (*SECTIONS, "state") and "/" in bare
-
-
 def load_bundle(
     data: str | Sequence[Mapping[str, str]],
     *,
@@ -1147,12 +896,13 @@ def load_bundle(
 ) -> LayeredConfig:
     """Load a master document from a source bundle, with the bundle's labels.
 
-    A label under a tree directory (``setups/...``, ``state/...``) or a ``-f`` label
-    is a fragment; any other label is a referenced file.
+    Each entry's ``kind`` says whether it is a fragment or a referenced file; its
+    label says, as for files, whether a fragment is a tree, ``state/`` or ``-f``
+    file.
 
     Raises:
-        ConfigError: an entry's text does not match its sha256, and as
-            :func:`merge_layered`.
+        ConfigError: an entry has no valid ``kind`` or its text does not match its
+            sha256, and as :func:`merge_layered`.
     """
     entries = json.loads(data) if isinstance(data, str) else data
     source = source or RunSource()
@@ -1161,12 +911,16 @@ def load_bundle(
     hashes: dict[str, str] = {}
     references: dict[str, str] = {}
     for entry in entries:
-        label, text = entry["label"], entry["text"]
+        label, text, kind = entry["label"], entry["text"], entry.get("kind")
+        if kind not in ("fragment", "reference"):
+            raise ConfigError(
+                f"bundle entry {label}: kind is {kind!r}, expected fragment or reference"
+            )
         if _sha(text) != entry["sha256"]:
             raise ConfigError(f"bundle entry {label}: text does not match its sha256")
         hashes[label] = entry["sha256"]
-        if _is_fragment(label, source.id):
-            parsed, lines[label] = load_yaml_lines(text.removeprefix("\ufeff"), label)
+        if kind == "fragment":
+            parsed, lines[label] = load_yaml_lines(text.removeprefix("﻿"), label)
             fragments.append((label, parsed))
         else:
             references[label] = text
@@ -1180,7 +934,7 @@ def load_bundle(
     )
 
 
-def bundle_reference_loader(references: Mapping[str, str]) -> ReferenceLoader:
+def bundle_reference_loader(references: Mapping[str, str]) -> Any:
     """A reference hook reading the bundle's referenced files."""
 
     def load(reference: str) -> Any:
@@ -1189,7 +943,7 @@ def bundle_reference_loader(references: Mapping[str, str]) -> ReferenceLoader:
             raise UnresolvedReferenceError(
                 f"referenced file {reference!r} is not in the bundle"
             )
-        text = references[reference].removeprefix("\ufeff")
+        text = references[reference].removeprefix("﻿")
         if reference.lower().endswith(".json"):
             return _strict_json(text, reference)
         return load_yaml(text, reference)
@@ -1199,7 +953,8 @@ def bundle_reference_loader(references: Mapping[str, str]) -> ReferenceLoader:
 
 def referenced_files(config: LayeredConfig) -> list[str]:
     """The files the document's devices reference (camera configs), as written:
-    paths relative to the config root, which a bundle carries beside the fragments."""
+    paths relative to the reference root, which a bundle carries beside the
+    fragments."""
     out: set[str] = set()
     for machine in (config.raw.get("machines") or {}).values():
         if not isinstance(machine, Mapping):
@@ -1214,50 +969,29 @@ def referenced_files(config: LayeredConfig) -> list[str]:
     return sorted(out)
 
 
-def contributing_files(resolution: Resolution, config: LayeredConfig) -> set[str]:
-    """The labels of every file a resolution needs: each file an origin or a
-    replaced value came from (referenced files included), and each file defining a
-    task or procedure that an overlay of the run's machine, setup or subject names
-    (the resolve checks those names), and the subject's state files (the state
-    revision covers all of them)."""
-    out: set[str] = set()
-    for leaf in resolution.provenance.values():
-        for origin in (leaf.origin, *leaf.overrode):
-            if origin.file:
-                out.add(origin.file)
-    run = resolution.run
-    owners: list[KeyPath] = [("machines", run.machine.name), ("setups", run.setup.name)]
-    if run.subject is not None:
-        owners.append(("subjects", run.subject.name))
-    named = {
-        (key, name)
-        for owner in owners
-        for key in ("tasks", "procedures")
-        for name in get_path(config.raw, (*owner, key)) or {}
-    }
-    out |= {label for path, label in config.sources.items() if path[:2] in named}
-    if run.subject is not None:
-        # the state revision covers the subject's whole state, not only this task's
-        state = ("subjects", run.subject.name, "state")
-        out |= {label for path, label in config.sources.items() if path[:3] == state}
-    return out
-
-
 __all__ = [
     "CORE_KEYS",
+    "IDENTITY_FIELDS",
+    "LAYERED_SECTIONS",
+    "OVERLAY_SECTIONS",
+    "OWNER_SECTIONS",
+    "RESERVED_TASK_KEYS",
+    "RUN",
+    "FileRole",
     "LayeredConfig",
     "bundle",
     "bundle_entries",
     "bundle_reference_loader",
     "check_layered_fragment",
-    "contributing_files",
+    "check_protected",
+    "check_unique_names",
     "entity_document",
+    "is_identity",
+    "is_measured",
     "load_bundle",
     "load_layered",
-    "referenced_files",
     "merge_layered",
-    "resolve_layered",
-    "select",
+    "place_fragment",
+    "referenced_files",
     "shape_problems",
-    "source_label",
 ]

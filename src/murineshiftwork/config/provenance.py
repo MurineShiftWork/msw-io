@@ -37,7 +37,7 @@ whole mapping replaced a scalar or the other way round.
 from __future__ import annotations
 
 from collections.abc import Iterator, Mapping
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Final, Literal
 
 from pydantic import AfterValidator, BaseModel, ConfigDict
 
@@ -210,6 +210,91 @@ def payload_leaves(run: ResolvedRun) -> dict[str, Any]:
     return {to_pointer(path): value for path, value in iter_payload_leaves(data)}
 
 
+ESSENTIAL_PARAMETERS: Final[tuple[str, ...]] = (
+    "/devices",
+    "/boxes",
+    "/uses",
+    "/settings/barcode",
+    "/settings/cameras",
+    "/settings/hooks",
+)
+"""Payload subtrees (JSON pointers) whose overrides a run reports: hardware and its
+ports, boxes with their valves and calibrations, which entity fills each role,
+cameras, the sync barcode and hooks. The one list :func:`essential_overrides` and
+every summary use."""
+
+
+def is_essential(pointer: str) -> bool:
+    """Whether a payload leaf lies in one of :data:`ESSENTIAL_PARAMETERS`."""
+    return any(
+        pointer == prefix or pointer.startswith(prefix + "/")
+        for prefix in ESSENTIAL_PARAMETERS
+    )
+
+
+def _where(origin: ValueOrigin) -> str:
+    where = origin.file or origin.origin or origin.kind
+    return f"{where}:{origin.line}" if origin.line else where
+
+
+class Override(BaseModel):
+    """An essential parameter whose value replaced one written in a config file or
+    on the command line.
+
+    Attributes:
+        pointer: the payload leaf.
+        value: the value in force.
+        origin: where the value in force came from.
+        replaced: the replaced values written in a file or on the command line,
+            newest first, each with its origin (file and line) and value.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    pointer: str
+    value: Annotated[Any, AfterValidator(freeze)] = None
+    origin: ValueOrigin
+    replaced: tuple[ValueOrigin, ...]
+
+    def describe(self) -> str:
+        """One line: the value, its level and origin, and what it replaced."""
+        older = "; ".join(f"{o.value!r} ({o.level} {_where(o)})" for o in self.replaced)
+        return (
+            f"{self.pointer} = {self.value!r} ({self.origin.level} "
+            f"{_where(self.origin)}) replaced {older}"
+        )
+
+
+def essential_overrides(
+    run: ResolvedRun, provenance: Mapping[str, LeafProvenance]
+) -> tuple[Override, ...]:
+    """Every essential leaf (:data:`ESSENTIAL_PARAMETERS`) whose value replaced a
+    value written in a config file or on the command line.
+
+    Replacing a package or model default is what a config is for, so it is not
+    listed; replacing what a lower level, another file or an earlier ``-f`` file
+    wrote is.
+    """
+    values = payload_leaves(run)
+    out = []
+    for pointer, leaf in provenance.items():
+        if not is_essential(pointer):
+            continue
+        replaced = tuple(
+            o for o in leaf.overrode if o.kind == "request" or o.file is not None
+        )
+        if replaced:
+            out.append(
+                Override(
+                    pointer=pointer,
+                    value=values.get(pointer),
+                    origin=leaf.origin,
+                    replaced=replaced,
+                )
+            )
+    return tuple(out)
+
+
 class Resolution:
     """What :func:`~murineshiftwork.config.resolve.resolve` returns.
 
@@ -226,6 +311,13 @@ class Resolution:
 
     def __repr__(self) -> str:
         return f"Resolution(run={self.run.run_id}, {self.provenance!r})"
+
+    @property
+    def overrides(self) -> tuple[Override, ...]:
+        """Essential parameters that replaced a value written in a config file or
+        on the command line (:func:`essential_overrides`), for a run's summary and
+        ``run.json`` (``[o.model_dump(mode="json") for o in overrides]``)."""
+        return essential_overrides(self.run, self.provenance)
 
     def __iter__(self) -> Iterator[Any]:
         """Unpack as ``run, provenance = resolve(...)``."""

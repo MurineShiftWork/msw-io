@@ -37,6 +37,7 @@ from murineshiftwork.components.base import Component
 from murineshiftwork.config.errors import ConfigError
 from murineshiftwork.config.frozen import freeze, thaw
 from murineshiftwork.config.models import Settings
+from murineshiftwork.config.settings import SettingsEnvelope
 from murineshiftwork.config.strict_yaml import load_yaml
 
 RunKind = Literal["session", "procedure", "check"]
@@ -239,8 +240,11 @@ class RunRequest(_Frozen):
     def with_sets(self, sets: Iterable[str]) -> RunRequest:
         """Return a copy with ``--set`` strings applied and recorded in ``sets``.
 
-        Each string is ``[level:]dotted.key=value`` (:func:`parse_set`). Later
-        strings win over earlier ones and over ``overrides``.
+        Each string is ``[level:]dotted.key=value`` (:func:`parse_set`), the key a
+        settings path (``barcode.bit_duration_s``); a key whose first part is not a
+        settings key belongs to the run's task or procedure (``reward.amount`` is
+        ``tasks.<task>.reward.amount``). Later strings win over earlier ones and
+        over ``overrides``.
 
         Raises:
             ConfigError: for a malformed string.
@@ -255,12 +259,24 @@ class RunRequest(_Frozen):
         for text in sets:
             level, path, value = parse_set(text)
             target = run_level if level is None else by_level.setdefault(level, {})
-            _put(target, path, value)
+            _put(target, self._settings_path(path), value)
         data = thaw(self.model_dump())
         data.update(
             overrides=run_level, level_overrides=by_level, sets=self.sets + sets
         )
         return type(self).model_validate(data)
+
+    def _settings_path(self, path: tuple[str, ...]) -> tuple[str, ...]:
+        """The settings path of a ``--set`` key: a key that is not a settings key
+        (``reward.amount``) is the run's task's (``tasks.<task>.reward.amount``) or
+        procedure's own key, as in a task's settings block."""
+        if path[0] in SettingsEnvelope.model_fields:
+            return path
+        if self.task is not None:
+            return ("tasks", self.task, *path)
+        if self.procedure is not None:
+            return ("procedures", self.procedure, *path)
+        return path
 
 
 def parse_set(text: str) -> tuple[OverrideLevel | None, tuple[str, ...], Any]:

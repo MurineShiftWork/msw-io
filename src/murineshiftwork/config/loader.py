@@ -512,7 +512,7 @@ def load_config(
     *,
     source: RunSource | None = None,
     claims: ClaimSet | None = None,
-    exclusive: bool = False,
+    exclusive: bool = True,
 ) -> LoadedConfig:
     """Load a config tree and extra files into one document.
 
@@ -524,7 +524,8 @@ def load_config(
         source: where the tree comes from (kind, id, revision, dirty); the
             loader never inspects version control itself.
         claims: as for :func:`merge_fragments`.
-        exclusive: as for :func:`merge_fragments`.
+        exclusive: as for :func:`merge_fragments`; on by default for a tree, so
+            each key path belongs to one file and file order decides nothing.
 
     Raises:
         ConfigSyntaxError: when a file is not valid strict YAML.

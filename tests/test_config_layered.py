@@ -1,4 +1,4 @@
-"""Prototype master document: loader rules, overlay whitelist, layered resolve,
+"""Master document: file roles and refusals, layered resolve, override report,
 converter and source bundle."""
 
 from __future__ import annotations
@@ -17,15 +17,11 @@ from murineshiftwork.config import (
     load_config,
     resolve,
 )
-from murineshiftwork.config.layered import (
-    bundle,
-    contributing_files,
-    load_bundle,
-    load_layered,
-    resolve_layered,
-)
+from murineshiftwork.config.errors import RequirementError
+from murineshiftwork.config.layered import bundle, load_bundle, load_layered
 from murineshiftwork.config.layered_convert import convert_fragment, convert_tree
-from murineshiftwork.config.provenance import payload_leaves
+from murineshiftwork.config.layered_resolve import contributing_files, resolve_layered
+from murineshiftwork.config.provenance import ESSENTIAL_PARAMETERS, payload_leaves
 
 RUN_ID = "00000000-0000-4000-8000-000000000001"
 SUBJ = "_subj-1"
@@ -34,6 +30,23 @@ DEFAULTS = {
     "tasks": {"task-a": {"reward_ul": 0.5, "speed": 0.1, "trials": 100}},
 }
 MODES = {"fast": {"tasks": {"task-a": {"trials": 50}}}}
+TASK_A = {
+    "requires": ["bpod"],
+    "settings": {
+        "reward_ul": 2.0,
+        "speed": 1.0,
+        "cameras": {"record": {"video": False}},
+    },
+    "modes": {
+        "fast": {"speed": 5.0, "reward_ul": 1.0},
+        "slow": {"speed": 0.5},
+    },
+}
+SETUP_X = {
+    "machine": "rig-a",
+    "uses": {"bpod": "bpod-1", "box": "box-1"},
+    "settings": {"barcode": {"bits": 20}},
+}
 
 TREE: dict[str, dict[str, Any]] = {
     "machines/rig-a.yaml": {
@@ -43,54 +56,34 @@ TREE: dict[str, dict[str, Any]] = {
                 "boxes": {"box-1": {"ports": {1: {}}}},
                 "settings": {"calibration_policy": {"stale_days": 30}},
             }
-        }
+        },
+        "procedures": {"flush": {"settings": {"line": "valve", "cycles": 3}}},
     },
     "setups/setup-x.yaml": {
-        "setups": {
-            "setup-x": {
-                "machine": "rig-a",
-                "uses": {"bpod": "bpod-1", "box": "box-1"},
-                "settings": {"barcode": {"bits": 20}},
-                "tasks": {
-                    "task-a": {
-                        "settings": {"reward_ul": 4.0, "barcode": {"bits": 30}},
-                        "modes": {"fast": {"speed": 9.0}},
-                    }
-                },
-                "procedures": {"flush": {"settings": {"line": "pump"}}},
-            }
-        }
-    },
-    "tasks/task-a.yaml": {
+        "setups": {"setup-x": SETUP_X},
         "tasks": {
             "task-a": {
-                "requires": ["bpod"],
-                "settings": {
-                    "reward_ul": 2.0,
-                    "speed": 1.0,
-                    "cameras": {"record": {"video": False}},
-                },
-                "modes": {
-                    "fast": {"speed": 5.0, "reward_ul": 1.0},
-                    "slow": {"speed": 0.5},
-                },
+                "settings": {"reward_ul": 4.0, "barcode": {"bits": 30}},
+                "modes": {"fast": {"speed": 9.0}},
             }
-        }
+        },
+        "procedures": {"flush": {"settings": {"line": "pump"}}},
     },
+    "tasks/task-a.yaml": {"tasks": {"task-a": TASK_A}},
     "procedures/flush.yaml": {
         "procedures": {
             "flush": {
                 "requires": ["bpod", "box"],
                 "settings": {"open_s": 2.0, "cycles": 1},
-                "presets": {"long": {"open_s": 9.0, "line": "valve"}},
+                "presets": {"long": {"open_s": 9.0, "line": "pipe"}},
             }
         }
     },
     "subjects/subj-1.yaml": {
-        "subjects": {
-            SUBJ: {"tasks": {"task-a": {"settings": {"speed": 7.0}}}},
-        }
+        "subjects": {SUBJ: {"id": "sub-0001"}},
+        "tasks": {"task-a": {"settings": {"speed": 7.0}}},
     },
+    "subjects/cohort.yaml": {"subjects": {"_subj-2": {}, "_subj-3": {}}},
 }
 
 
@@ -105,23 +98,31 @@ def write(root: Path, files: dict[str, dict[str, Any]]) -> Path:
     return root
 
 
+def line_of(path: Path, text: str) -> int:
+    """The 1-based line of the first line of ``path`` holding ``text``."""
+    lines = path.read_text(encoding="utf-8").splitlines()
+    return next(i for i, line in enumerate(lines, 1) if text in line)
+
+
 @pytest.fixture
 def tree(tmp_path: Path) -> Path:
     return write(tmp_path / "tree", TREE)
 
 
-def session(mode: str | None = None, **kw: Any) -> RunRequest:
-    return RunRequest.session("setup-x", SUBJ, "task-a", mode=mode, run_id=RUN_ID, **kw)
+def session(mode: str | None = None, subject: str = SUBJ, **kw: Any) -> RunRequest:
+    return RunRequest.session(
+        "setup-x", subject, "task-a", mode=mode, run_id=RUN_ID, **kw
+    )
+
+
+def flush(preset: str | None = None) -> RunRequest:
+    return RunRequest.procedure_run("setup-x", "flush", preset=preset, run_id=RUN_ID)
 
 
 def resolved(config: Any, request: RunRequest | None = None, **kw: Any) -> Any:
-    res = resolve_layered(
-        config,
-        request or session(),
-        package_defaults=DEFAULTS,
-        package_modes=MODES,
-        **kw,
-    )
+    kw.setdefault("package_defaults", DEFAULTS)
+    kw.setdefault("package_modes", MODES)
+    res = resolve_layered(config, request or session(), **kw)
     res.provenance.check_covers(res.run)
     return res
 
@@ -147,273 +148,418 @@ def one_origin_each(res: Any) -> None:
             assert o.origin, pointer
 
 
-# --- loader ----------------------------------------------------------------------
+def extra(tmp_path: Path, name: str, body: dict[str, Any]) -> Path:
+    return write(tmp_path / "f", {name: body}) / name
 
 
-def test_a_path_in_two_tree_files_is_refused_naming_both(tree: Path) -> None:
+def calibration(slope: float) -> dict[str, Any]:
+    valve = {"calibration": {"slope": slope}}
+    return {"machines": {"rig-a": {"boxes": {"box-1": {"valves": {1: valve}}}}}}
+
+
+# --- file roles ------------------------------------------------------------------------
+
+
+def test_an_owners_overlays_apply_to_its_runs_only(tree: Path) -> None:
+    config = load_layered(tree)
+    assert value(resolved(config), "/settings/tasks/task-a/speed") == 7.0
+    other = resolved(config, session(subject="_subj-2"))
+    assert value(other, "/settings/tasks/task-a/speed") == 1.0
+
+
+def test_an_overlay_key_is_shown_as_written_in_its_file(tree: Path) -> None:
+    res = resolved(load_layered(tree))
+    file, line, key = origin(res, "/settings/tasks/task-a/speed")
+    assert (file, key) == ("subjects/subj-1.yaml", "/tasks/task-a/settings/speed")
+    assert line == line_of(tree / "subjects/subj-1.yaml", "speed: 7.0")
+    assert res.provenance["/settings/tasks/task-a/speed"].level == "subject"
+
+
+def test_overlays_beside_two_owners_are_refused_naming_the_file(tree: Path) -> None:
     write(
         tree,
         {
-            "setups/more.yaml": {
-                "setups": {"setup-x": {"settings": {"barcode": {"bits": 5}}}}
+            "subjects/cohort.yaml": {
+                "subjects": {"_subj-2": {}, "_subj-3": {}},
+                "tasks": {"task-a": {"settings": {"speed": 2.0}}},
             }
         },
     )
     with pytest.raises(ConfigError) as err:
         load_layered(tree)
-    message = str(err.value)
-    assert "setups.setup-x.settings.barcode.bits" in message
-    assert "setups/more.yaml:6" in message
-    assert "setups/setup-x.yaml:10" in message
-
-
-def test_a_path_below_another_files_value_is_refused(tree: Path) -> None:
-    write(
-        tree,
-        {"setups/more.yaml": {"setups": {"setup-x": {"settings": {"barcode": 5}}}}},
+    assert str(err.value) == (
+        "subjects/cohort.yaml: a file with top-level overlay sections (tasks) must "
+        "define exactly one machine, setup or subject; it defines 2: "
+        "subjects._subj-2, subjects._subj-3"
     )
-    with pytest.raises(ConfigError, match="defined in"):
+
+
+def test_top_level_settings_need_an_owner(tree: Path) -> None:
+    write(tree, {"tasks/more.yaml": {"settings": {"barcode": {"bits": 4}}}})
+    with pytest.raises(ConfigError, match="tasks/more.yaml: top-level settings"):
         load_layered(tree)
 
 
-def test_state_and_f_files_may_set_a_tree_path(tree: Path, tmp_path: Path) -> None:
-    write(
-        tree,
-        {
-            "state/subj-1.yaml": {
-                "subjects": {SUBJ: {"state": {"tasks": {"task-a": {"n": 1}}}}}
-            }
-        },
-    )
-    extra = write(
-        tmp_path / "f",
-        {"a.yaml": {"setups": {"setup-x": {"settings": {"barcode": {"bits": 40}}}}}},
-    )
-    config = load_layered(tree, [extra / "a.yaml"])
-    res = resolved(config)
-    assert value(res, "/state/n") == 1
-    assert (
-        value(res, "/settings/barcode/bits") == 30
-    )  # the setup's task block still wins
-
-
-def test_the_option_on_todays_loader(tmp_path: Path) -> None:
-    one = {"tasks": {"task-a": {"version": 1}}}
-    root = write(tmp_path / "t", {"tasks/a.yaml": one, "tasks/b.yaml": one})
-    assert load_config(root).document.tasks["task-a"].version == 1
-    with pytest.raises(ConfigError, match=r"tasks/a.yaml:4 and tasks/b.yaml:4"):
-        load_config(root, exclusive=True)
-
-
-def test_run_is_accepted_from_f_files_only(tree: Path, tmp_path: Path) -> None:
-    run = {"run": {"settings": {"barcode": {"bits": 50}}}}
-    extra = write(tmp_path / "f", {"run.yaml": run})
-    assert (
-        value(
-            resolved(load_layered(tree, [extra / "run.yaml"])), "/settings/barcode/bits"
-        )
-        == 50
-    )
-    write(tree, {"setups/run.yaml": run})
-    with pytest.raises(ConfigError, match="run section belongs to the run's own -f"):
+def test_an_owners_settings_may_be_top_level_but_not_twice(tree: Path) -> None:
+    body: dict[str, Any] = {
+        "subjects": {SUBJ: {"id": "sub-0001"}},
+        "settings": {"barcode": {"bits": 40}},
+    }
+    write(tree, {"subjects/subj-1.yaml": body})
+    res = resolved(load_layered(tree))
+    assert value(res, "/settings/barcode/bits") == 40
+    assert origin(res, "/settings/barcode/bits")[2] == "/settings/barcode/bits"
+    body["subjects"][SUBJ]["settings"] = {"barcode": {"bits": 41}}
+    write(tree, {"subjects/subj-1.yaml": body})
+    with pytest.raises(ConfigError, match="written twice"):
         load_layered(tree)
+
+
+def test_an_overlay_nested_under_its_owner_is_refused(tree: Path) -> None:
+    nested: dict[str, Any] = {"subjects": {"_subj-4": {"tasks": {"task-a": {}}}}}
+    write(tree, {"subjects/subj-4.yaml": nested})
+    with pytest.raises(ConfigError, match=r"subjects._subj-4.tasks: an owner's"):
+        load_layered(tree)
+
+
+def test_a_name_in_two_tree_files_is_refused_naming_both(tree: Path) -> None:
+    write(tree, {"tasks/again.yaml": {"tasks": {"task-a": {"settings": {}}}}})
+    with pytest.raises(ConfigError) as err:
+        load_layered(tree)
+    line = line_of(tree / "tasks/task-a.yaml", "task-a:")
+    assert (
+        f"tasks.task-a: defined in tasks/again.yaml:3 and tasks/task-a.yaml:{line}"
+        in str(err.value)
+    )
+
+
+def test_many_owners_may_overlay_one_task(tree: Path) -> None:
+    # setup-x and subj-1 both hold an overlay of task-a: not a second definition
+    assert load_layered(tree).raw["tasks"]["task-a"]["requires"] == ["bpod"]
+
+
+def test_run_comes_from_f_files_only(tree: Path, tmp_path: Path) -> None:
+    write(tree, {"setups/run.yaml": {"run": {"settings": {}}}})
+    with pytest.raises(ConfigError, match="belongs to the run's own -f files"):
+        load_layered(tree)
+    (tree / "setups/run.yaml").unlink()
+    f = extra(tmp_path, "run.yaml", {"run": {"settings": {"barcode": {"bits": 50}}}})
+    res = resolved(load_layered(tree, [f]))
+    assert value(res, "/settings/barcode/bits") == 50
+    assert res.provenance["/settings/barcode/bits"].level == "run"
+
+
+# --- -f files and what no later file overrides ----------------------------------------
+
+
+def test_f_files_override_the_tree_and_each_other(tree: Path, tmp_path: Path) -> None:
+    def overlay(reward: float) -> dict[str, Any]:
+        return {
+            "setups": {"setup-x": {}},
+            "tasks": {"task-a": {"settings": {"reward_ul": reward}}},
+        }
+
+    files = [
+        extra(tmp_path, "a.yaml", overlay(5.0)),
+        extra(tmp_path, "b.yaml", overlay(6.0)),
+    ]
+    res = resolved(load_layered(tree, files))
+    leaf = res.provenance["/settings/tasks/task-a/reward_ul"]
+    assert (leaf.origin.file, leaf.level) == ("cli:-f[1]:b.yaml", "setup")
+    replaced = [(o.file, o.value) for o in leaf.overrode[:2]]
+    assert replaced == [("cli:-f[0]:a.yaml", 5.0), ("setups/setup-x.yaml", 4.0)]
+
+
+def test_inherit_in_an_f_file_removes_a_tree_value(tree: Path, tmp_path: Path) -> None:
+    clear = {"setups": {"setup-x": {"settings": {"barcode": {"bits": "<inherit>"}}}}}
+    config = load_layered(tree, [extra(tmp_path, "a.yaml", clear)])
+    assert config.raw["setups"]["setup-x"]["settings"] == {"barcode": {}}
+    # the setup's task overlay still sets 30; the setup's own 20 is gone
+    bits = resolved(config).provenance["/settings/barcode/bits"]
+    assert [o.value for o in bits.overrode] == [10]
 
 
 @pytest.mark.parametrize(
-    ("files", "match"),
+    ("body", "message"),
     [
+        ({"setups": {"setup-x": {"id": "stp-0002"}}}, "setups.setup-x.id: an identity"),
         (
-            {"setups": {"setup-x": {"tasks": {"task-a": {"requires": ["box"]}}}}},
-            r"setup-x\.tasks\.task-a\.requires",
+            {"setups": {"setup-x": {"machine": "rig-b"}}},
+            "setups.setup-x.machine: an identity",
         ),
-        (
-            {"setups": {"setup-x": {"settings": {"tasks": {"task-a": {}}}}}},
-            r"not a core settings key",
-        ),
-        ({"subjects": {SUBJ: {"procedures": {"flush": {}}}}}, r"_subj-1\.procedures"),
-        ({"subjects": {SUBJ: {"uses": {"bpod": "x"}}}}, r"_subj-1\.uses"),
-        (
-            {"tasks": {"task-a": {"modes": {"slow": {"tasks": {"task-a": {}}}}}}},
-            r"no overlay inside an overlay",
-        ),
-        (
-            {
-                "machines": {
-                    "rig-a": {
-                        "tasks": {"task-a": {"settings": {"barcode": {"bits": 3}}}}
-                    }
-                }
-            },
-            r"cannot be set at level 'machine'",
-        ),
-        (
-            {"setups": {"setup-x": {"tasks": {"task-a": {"settings": {"sound": 1}}}}}},
-            r"sound",
-        ),
+        ({"subjects": {SUBJ: {"id": "sub-0002"}}}, f"subjects.{SUBJ}.id: an identity"),
     ],
 )
-def test_the_whitelist_refuses_with_file_and_line(
-    tmp_path: Path, files: dict, match: str
+def test_an_identity_key_cannot_be_overridden(
+    tree: Path, tmp_path: Path, body: dict[str, Any], message: str
 ) -> None:
-    root = write(tmp_path / "t", TREE)
-    extra = write(tmp_path / "f", {"x.yaml": files})
-    with pytest.raises(ConfigError, match=match):
-        load_layered(root, [extra / "x.yaml"])
-
-
-def test_run_cannot_hold_modes(tree: Path, tmp_path: Path) -> None:
-    extra = write(
-        tmp_path / "f",
-        {"x.yaml": {"run": {"tasks": {"task-a": {"modes": {"fast": {}}}}}}},
+    write(
+        tree,
+        {
+            "setups/setup-x.yaml": {
+                **TREE["setups/setup-x.yaml"],
+                "setups": {"setup-x": {**SETUP_X, "id": "stp-0001"}},
+            }
+        },
     )
-    with pytest.raises(ConfigError, match=r"run\.tasks\.task-a\.modes"):
-        load_layered(tree, [extra / "x.yaml"])
+    with pytest.raises(ConfigError) as err:
+        load_layered(tree, [extra(tmp_path, "id.yaml", body)])
+    assert str(err.value).startswith(message)
+    assert "overridden in cli:-f[0]:id.yaml:" in str(err.value)
 
 
-# --- layer order -----------------------------------------------------------------
+def test_restating_an_identity_key_is_not_an_override(
+    tree: Path, tmp_path: Path
+) -> None:
+    f = extra(tmp_path, "same.yaml", {"subjects": {SUBJ: {"id": "sub-0001"}}})
+    assert load_layered(tree, [f]).document.subjects[SUBJ].id == "sub-0001"
+
+
+def test_measured_state_is_overridden_by_state_files_only(
+    tree: Path, tmp_path: Path
+) -> None:
+    def state(level: int) -> dict[str, Any]:
+        return {"subjects": {SUBJ: {"state": {"tasks": {"task-a": {"level": level}}}}}}
+
+    write(tree, {"state/subj-1.yaml": state(3)})
+    assert value(resolved(load_layered(tree)), "/state/level") == 3
+    with pytest.raises(ConfigError) as err:
+        load_layered(tree, [extra(tmp_path, "state.yaml", state(9))])
+    assert str(err.value).startswith(
+        f"subjects.{SUBJ}.state.tasks.task-a.level: measured state and calibrations"
+    )
+
+
+def test_a_calibration_cannot_be_overridden_by_a_config_file(
+    tree: Path, tmp_path: Path
+) -> None:
+    write(tree, {"state/machines.rig-a.yaml": calibration(1.0)})
+    with pytest.raises(ConfigError, match="calibration.slope: measured state"):
+        load_layered(tree, [extra(tmp_path, "cal.yaml", calibration(2.0))])
+
+
+def test_a_service_endpoint_is_refused_in_any_file(tree: Path, tmp_path: Path) -> None:
+    service = {"svc": {"url": "http://example.invalid"}}
+    f = extra(tmp_path, "svc.yaml", {"machines": {"rig-a": {"services": service}}})
+    with pytest.raises(ConfigError, match="endpoints and tokens belong in the host"):
+        load_layered(tree, [f])
+
+
+def test_any_level_may_set_any_key(tree: Path, tmp_path: Path) -> None:
+    # the per-level key rules of the tree loader refuse both at the subject level
+    f = extra(
+        tmp_path,
+        "s.yaml",
+        {
+            "subjects": {SUBJ: {}},
+            "settings": {
+                "barcode": {"bits": 60},
+                "hooks": {"h": {"phase": "pre_task"}},
+            },
+        },
+    )
+    res = resolved(load_layered(tree, [f]))
+    assert value(res, "/settings/barcode/bits") == 60
+    assert res.provenance["/settings/hooks/h/phase"].level == "subject"
+
+
+def test_a_settings_block_is_still_typed(tree: Path, tmp_path: Path) -> None:
+    bad = {"tasks": {"task-a": {"settings": {"barcode": {"bits": "many"}}}}}
+    with pytest.raises(ConfigError, match="settings.barcode.bits"):
+        load_layered(tree, [extra(tmp_path, "bad.yaml", bad)])
+
+
+# --- layered resolve -------------------------------------------------------------------
 
 
 def test_layers_follow_the_run_order(tree: Path) -> None:
     res = resolved(load_layered(tree), session("fast"))
-    assert value(res, "/settings/tasks/task-a/trials") == 50  # package mode
-    assert value(res, "/settings/tasks/task-a/reward_ul") == 4.0  # setup over mode
-    assert value(res, "/settings/tasks/task-a/speed") == 7.0  # subject over setup mode
-    assert value(res, "/settings/barcode/bits") == 30  # setup task block over setup
-    assert value(res, "/settings/cameras/record/video") is False  # task
-    assert origin(res, "/settings/tasks/task-a/reward_ul") == (
-        "setups/setup-x.yaml",
-        14,
-        "/setups/setup-x/tasks/task-a/settings/reward_ul",
-    )
-    overrode = [
-        (o.level, o.value)
-        for o in res.provenance["/settings/tasks/task-a/reward_ul"].overrode
-    ]
-    assert overrode == [("mode", 1.0), ("task", 2.0), ("defaults", 0.5)]
+    expect = {
+        "/settings/tasks/task-a/reward_ul": (4.0, "setup"),
+        "/settings/tasks/task-a/speed": (7.0, "subject"),
+        "/settings/tasks/task-a/trials": (50, "mode"),
+        "/settings/barcode/bits": (30, "setup"),
+        "/settings/barcode/bit_duration_s": (0.05, "defaults"),
+        "/settings/cameras/record/video": (False, "task"),
+        "/settings/calibration_policy/stale_days": (30, "machine"),
+    }
+    for pointer, (want, level) in expect.items():
+        assert value(res, pointer) == want, pointer
+        assert res.provenance[pointer].level == level, pointer
+    speed = res.provenance["/settings/tasks/task-a/speed"]
+    assert [o.value for o in speed.overrode] == [9.0, 5.0, 1.0, 0.1]
     one_origin_each(res)
 
 
-def test_the_mode_comes_from_any_layer_and_m_wins(tree: Path, tmp_path: Path) -> None:
+def test_machine_and_setup_beat_the_task_and_procedure_blocks(tree: Path) -> None:
+    res = resolved(load_layered(tree))
+    assert value(res, "/settings/tasks/task-a/reward_ul") == 4.0  # task: 2.0
+    proc = resolve_layered(
+        load_layered(tree), flush("long"), package_defaults={"open_s": 1.0}
+    )
+    assert value(proc, "/settings/procedures/flush/line") == "pump"  # preset: pipe
+    assert value(proc, "/settings/procedures/flush/cycles") == 3  # procedure: 1
+    assert value(proc, "/settings/procedures/flush/open_s") == 9.0
+    assert proc.provenance["/procedure/preset"].origin.kind == "request"
+
+
+def test_the_mode_comes_from_the_latest_layer_and_m_wins(
+    tree: Path, tmp_path: Path
+) -> None:
     write(
         tree,
         {
+            "tasks/task-a.yaml": {"tasks": {"task-a": {**TASK_A, "mode": "fast"}}},
             "subjects/subj-1.yaml": {
-                "subjects": {SUBJ: {"tasks": {"task-a": {"mode": "slow"}}}}
-            }
+                "subjects": {SUBJ: {}},
+                "tasks": {"task-a": {"mode": "slow"}},
+            },
         },
     )
     config = load_layered(tree)
     res = resolved(config)
     assert res.run.mode == "slow"
-    assert origin(res, "/mode")[0] == "subjects/subj-1.yaml"
+    assert res.provenance["/mode"].level == "subject"
     assert resolved(config, session("fast")).run.mode == "fast"
-    extra = write(
-        tmp_path / "f", {"m.yaml": {"run": {"tasks": {"task-a": {"mode": "nope"}}}}}
+    f = extra(tmp_path, "m.yaml", {"run": {"tasks": {"task-a": {"mode": None}}}})
+    assert resolved(load_layered(tree, [f])).run.mode is None
+
+
+def test_a_mode_may_be_an_owners_own_and_must_exist(tree: Path, tmp_path: Path) -> None:
+    modes = {"study": {"speed": 3.0, "trials": 3}}
+    study = {"setups": {"setup-x": {}}, "tasks": {"task-a": {"modes": modes}}}
+    res = resolved(
+        load_layered(tree, [extra(tmp_path, "m.yaml", study)]), session("study")
     )
-    with pytest.raises(
-        UnknownNameError, match=r"no mode 'nope' \(chosen by run\.tasks\.task-a\.mode"
-    ):
-        resolved(load_layered(tree, [extra / "m.yaml"]))
+    assert value(res, "/settings/tasks/task-a/trials") == 3
+    assert value(res, "/settings/tasks/task-a/speed") == 7.0  # the subject wins
+    with pytest.raises(UnknownNameError, match="has no mode 'nope'"):
+        resolved(load_layered(tree), session("nope"))
 
 
-def test_a_setup_may_define_a_mode_of_its_own(tree: Path, tmp_path: Path) -> None:
-    extra = write(
-        tmp_path / "f",
+def test_a_package_task_key_may_not_use_a_core_name(tree: Path) -> None:
+    bad = {"tasks": {"task-a": {"barcode": 1}}}
+    with pytest.raises(ConfigError, match=r"package defaults sets task keys"):
+        resolved(load_layered(tree), package_defaults=bad)
+    with pytest.raises(ConfigError, match="package mode fast sets task keys"):
+        resolved(load_layered(tree), package_modes={"fast": bad})
+
+
+def test_ts_takes_dotted_settings_paths_and_task_keys(tree: Path) -> None:
+    req = session(sets=["barcode.bit_duration_s=0.18", "reward_ul=9"])
+    res = resolved(load_layered(tree), req)
+    assert value(res, "/settings/barcode/bit_duration_s") == 0.18
+    assert value(res, "/settings/tasks/task-a/reward_ul") == 9
+    leaf = res.provenance["/settings/tasks/task-a/reward_ul"]
+    assert (leaf.origin.origin, leaf.level) == ("cli:--set", "run")
+    with pytest.raises(ConfigError, match="level overrides"):
+        resolved(load_layered(tree), session(sets=["setup:barcode.bits=3"]))
+
+
+def test_requires_and_version_come_from_the_package_unless_a_file_sets_them(
+    tree: Path, tmp_path: Path
+) -> None:
+    res = resolved(load_layered(tree), package_requires=["bpod", "box"], task_version=2)
+    assert res.run.requires == ("bpod",)  # the definition's
+    assert res.provenance["/requires"].origin.file == "tasks/task-a.yaml"
+    assert res.provenance["/task/version"].origin.kind == "package"
+    write(tree, {"tasks/task-a.yaml": {"tasks": {"task-a": {"settings": {}}}}})
+    bare = resolved(load_layered(tree), package_requires=["bpod", "box"])
+    assert bare.run.requires == ("bpod", "box")
+    assert bare.provenance["/requires"].origin.origin == "pkg:task-a"
+    nothing = resolved(load_layered(tree)).provenance["/requires"].origin
+    assert nothing.origin == "model:default"
+    f = extra(tmp_path, "v.yaml", {"tasks": {"task-a": {"version": 3}}})
+    with pytest.raises(ConfigError, match="declares version 3"):
+        resolved(load_layered(tree, [f]), task_version=2)
+
+
+def test_the_hosts_machine_must_be_the_setups(tree: Path) -> None:
+    with pytest.raises(RequirementError, match="this host is machine 'rig-b'"):
+        resolved(load_layered(tree), machine="rig-b")
+
+
+# --- override report -------------------------------------------------------------------
+
+
+def test_essential_overrides_are_reported_with_both_origins(
+    tree: Path, tmp_path: Path
+) -> None:
+    f = extra(
+        tmp_path,
+        "o.yaml",
         {
-            "m.yaml": {
-                "setups": {
-                    "setup-x": {
-                        "tasks": {"task-a": {"modes": {"study": {"speed": 3.0}}}}
-                    }
-                }
-            }
+            "machines": {"rig-a": {"devices": {"bpod-1": {"port": "COM9"}}}},
+            "run": {"settings": {"cameras": {"record": {"video": True}}}},
         },
     )
-    res = resolved(load_layered(tree, [extra / "m.yaml"]), session("study"))
-    assert res.run.mode == "study"
-    assert value(res, "/settings/tasks/task-a/speed") == 7.0  # the subject still wins
+    res = resolved(load_layered(tree, [f]), session(sets=["barcode.bits=70"]))
+    found = {o.pointer: o for o in res.overrides}
+    assert set(found) == {
+        "/devices/bpod-1/port",
+        "/settings/barcode/bits",
+        "/settings/cameras/record/video",
+    }
+    port = found["/devices/bpod-1/port"]
+    assert (port.value, port.origin.file) == ("COM9", "cli:-f[0]:o.yaml")
+    assert [(o.file, o.value) for o in port.replaced] == [
+        ("machines/rig-a.yaml", "COM1")
+    ]
+    bits = found["/settings/barcode/bits"]
+    assert bits.origin.origin == "cli:--set"
+    assert [o.value for o in bits.replaced] == [30, 20]  # not the package's 10
+    assert "replaced 30 (setup setups/setup-x.yaml:" in bits.describe()
+    assert all(p.startswith("/") for p in ESSENTIAL_PARAMETERS)
 
 
-def test_procedure_presets_take_the_same_shape(tree: Path) -> None:
-    config = load_layered(tree)
-    req = RunRequest.procedure_run("setup-x", "flush", preset="long", run_id=RUN_ID)
-    res = resolve_layered(config, req)
-    res.provenance.check_covers(res.run)
-    assert value(res, "/settings/procedures/flush/open_s") == 9.0
-    assert value(res, "/settings/procedures/flush/line") == "pump"  # setup over preset
-    one_origin_each(res)
+def test_overriding_a_package_default_is_not_reported(tree: Path) -> None:
+    write(tree, {"setups/setup-x.yaml": {"setups": {"setup-x": SETUP_X}}})
+    res = resolved(load_layered(tree))
+    assert [o.value for o in res.provenance["/settings/barcode/bits"].overrode] == [10]
+    assert res.overrides == ()
 
 
-# --- extreme cases ---------------------------------------------------------------
+# --- the three cases -------------------------------------------------------------------
 
 
-def _as_one(files: dict[str, dict[str, Any]]) -> dict[str, Any]:
-    out: dict[str, Any] = {}
-    for body in files.values():
-        for section, entries in body.items():
-            out.setdefault(section, {}).update(entries)
-    return out
-
-
-def test_extreme_cases_give_one_origin_per_value(tree: Path, tmp_path: Path) -> None:
-    ts = {"barcode": {"bit_duration_s": 0.2}}
-    tree_only = resolved(load_layered(tree), session("fast", overrides=ts))
+def test_tree_only_no_tree_and_mixed_give_one_origin_per_value(
+    tree: Path, tmp_path: Path
+) -> None:
+    sets = ["barcode.bit_duration_s=0.2"]
+    tree_only = resolved(load_layered(tree), session("fast", sets=sets))
     one_origin_each(tree_only)
+    files = sorted(tree.rglob("*.yaml"))
+    no_tree = resolved(load_layered(None, files), session("fast", sets=sets))
+    one_origin_each(no_tree)
+    assert payload_leaves(no_tree.run) == payload_leaves(tree_only.run)
+    assert str(origin(no_tree, "/settings/tasks/task-a/speed")[0]).startswith("cli:-f[")
 
-    single = write(tmp_path / "one", {"all.yaml": _as_one(TREE)})
-    from_one = resolved(
-        load_layered(None, [single / "all.yaml"]), session("fast", overrides=ts)
-    )
-    one_origin_each(from_one)
-    assert (
-        origin(from_one, "/settings/tasks/task-a/reward_ul")[0] == "cli:-f[0]:all.yaml"
-    )
-
-    split = write(
-        tmp_path / "split", {rel.replace("/", "-"): body for rel, body in TREE.items()}
-    )
-    files = sorted(split.iterdir())
-    from_split = resolved(load_layered(None, files), session("fast", overrides=ts))
-    one_origin_each(from_split)
-
-    overlay = write(
-        tmp_path / "ov",
+    overlay = extra(
+        tmp_path,
+        "ov.yaml",
         {
-            "o.yaml": {
-                "setups": {
-                    "setup-x": {"tasks": {"task-a": {"settings": {"reward_ul": 6.0}}}}
-                },
-                "run": {"settings": {"barcode": {"bits": 64}}},
-            }
+            "setups": {"setup-x": {}},
+            "tasks": {"task-a": {"settings": {"reward_ul": 6.0}}},
+            "run": {"settings": {"barcode": {"bits": 64}}},
         },
     )
-    mixed = resolved(
-        load_layered(tree, [overlay / "o.yaml"]), session("fast", overrides=ts)
-    )
+    mixed = resolved(load_layered(tree, [overlay]), session("fast", sets=sets))
     one_origin_each(mixed)
-    assert origin(mixed, "/settings/tasks/task-a/reward_ul")[0] == "cli:-f[0]:o.yaml"
+    a, b = payload_leaves(tree_only.run), payload_leaves(mixed.run)
+    assert sorted(k for k in a if a[k] != b[k]) == [
+        "/payload_sha256",
+        "/settings/barcode/bits",
+        "/settings/tasks/task-a/reward_ul",
+    ]
     replaced = mixed.provenance["/settings/tasks/task-a/reward_ul"].overrode[0]
-    assert (replaced.file, replaced.line, replaced.value) == (
-        "setups/setup-x.yaml",
-        14,
-        4.0,
-    )
-    assert value(mixed, "/settings/barcode/bits") == 64
-    assert (
-        mixed.provenance["/settings/barcode/bit_duration_s"].origin.origin
-        == "cli:--set"
-    )
-
-    leaves = payload_leaves(tree_only.run)
-    assert payload_leaves(from_one.run) == leaves
-    assert payload_leaves(from_split.run) == leaves
+    assert (replaced.file, replaced.value) == ("setups/setup-x.yaml", 4.0)
 
 
-# --- converter -------------------------------------------------------------------
+# --- converter -------------------------------------------------------------------------
 
 
 OLD_TREE: dict[str, dict[str, Any]] = {
-    "machines/rig-a.yaml": TREE["machines/rig-a.yaml"],
+    "machines/rig-a.yaml": {"machines": TREE["machines/rig-a.yaml"]["machines"]},
     "setups/setup-x.yaml": {
         "setups": {
             "setup-x": {
@@ -449,22 +595,41 @@ OLD_TREE: dict[str, dict[str, Any]] = {
 }
 
 
-def test_the_converter_moves_task_blocks_under_their_owner() -> None:
-    new = convert_fragment(OLD_TREE["setups/setup-x.yaml"])
+def test_the_converter_writes_overlays_as_top_level_sections() -> None:
+    [(part, new)] = convert_fragment(OLD_TREE["setups/setup-x.yaml"])
+    assert part is None
     assert new["setups"]["setup-x"]["settings"] == {"barcode": {"bits": 20}}
-    assert new["setups"]["setup-x"]["tasks"] == {
+    assert new["tasks"] == {
         "task-a": {
             "settings": {"reward_ul": 4.0, "cameras": {"record": {"video": True}}}
         }
     }
-    assert new["setups"]["setup-x"]["procedures"] == {
-        "flush": {"settings": {"line": "pump"}}
+    assert new["procedures"] == {"flush": {"settings": {"line": "pump"}}}
+    [(_, task)] = convert_fragment(OLD_TREE["tasks/task-a.yaml"])
+    assert task["tasks"]["task-a"]["settings"] == {
+        "barcode": {"bits": 12},
+        "speed": 1.0,
     }
-    task = convert_fragment(OLD_TREE["tasks/task-a.yaml"])["tasks"]["task-a"]
-    assert task["settings"] == {"barcode": {"bits": 12}, "speed": 1.0}
-    assert task["modes"] == {"slow": {"speed": 0.5}}
-    subject = convert_fragment(OLD_TREE["subjects/subj-1.yaml"])["subjects"][SUBJ]
-    assert subject == {"tasks": {"task-a": {"settings": {"trials": 7}}}}
+    assert task["tasks"]["task-a"]["modes"] == {"slow": {"speed": 0.5}}
+
+
+def test_the_converter_splits_where_the_single_owner_rule_needs_it() -> None:
+    two = {
+        "subjects": {
+            "_s-1": {"settings": {"tasks": {"task-a": {"trials": 1}}}},
+            "_s-2": {},
+        },
+        "tasks": {"task-b": {"requires": []}},
+    }
+    parts = dict(convert_fragment(two))
+    assert set(parts) == {"definitions", "_s-1", "_s-2"}
+    assert parts["definitions"] == {"tasks": {"task-b": {"requires": []}}}
+    assert parts["_s-1"] == {
+        "subjects": {"_s-1": {}},
+        "tasks": {"task-a": {"settings": {"trials": 1}}},
+    }
+    cohort: dict[str, Any] = {"subjects": {"_s-1": {}, "_s-2": {}}}
+    assert convert_fragment(cohort) == [(None, cohort)]
 
 
 def test_the_converter_refuses_a_task_key_named_like_a_core_key() -> None:
@@ -476,7 +641,8 @@ def test_the_converter_refuses_a_task_key_named_like_a_core_key() -> None:
 def test_a_converted_tree_resolves_as_today_but_setup_over_task(tmp_path: Path) -> None:
     old = write(tmp_path / "old", OLD_TREE)
     new = tmp_path / "new"
-    convert_tree(old, new)
+    done = convert_tree(old, new)
+    assert (len(done.converted), done.split) == (5, {})
     for mode in (None, "slow"):
         req = RunRequest.session("setup-x", SUBJ, "task-a", mode=mode, run_id=RUN_ID)
         today = resolve(load_config(old), req, package_defaults=DEFAULTS)
@@ -489,27 +655,40 @@ def test_a_converted_tree_resolves_as_today_but_setup_over_task(tmp_path: Path) 
         assert layered.provenance["/settings/barcode/bits"].level == "setup"
 
 
-# --- source bundle ---------------------------------------------------------------
+# --- source bundle ---------------------------------------------------------------------
 
 
 def test_a_bundle_round_trips_values_provenance_and_hashes(tree: Path) -> None:
-    write(tree, {"subjects/subj-2.yaml": {"subjects": {"_subj-2": {}}}})
     text = bundle(tree)
+    assert {e["kind"] for e in json.loads(text)} == {"fragment"}
     from_dir, from_bundle = load_layered(tree), load_bundle(text)
     assert from_bundle.hashes == from_dir.hashes
     a, b = resolved(from_dir, session("fast")), resolved(from_bundle, session("fast"))
     assert b.run.payload_sha256 == a.run.payload_sha256
     assert b.provenance == a.provenance
-    keep = contributing_files(a, from_dir)
-    pruned = bundle(tree, only=keep)
-    assert len(json.loads(pruned)) < len(json.loads(text))
-    assert resolved(load_bundle(pruned), session("fast")).provenance == a.provenance
 
 
-def test_a_bundle_entry_must_match_its_hash(tree: Path) -> None:
+def test_a_pruned_bundle_keeps_state_and_named_definitions(tree: Path) -> None:
+    state = {"tasks": {"task-a": {"level": 3}, "task-b": {"n": 1}}}
+    write(tree, {"state/subj-1.yaml": {"subjects": {SUBJ: {"state": state}}}})
+    config = load_layered(tree)
+    res = resolved(config)
+    keep = contributing_files(res, config)
+    assert "state/subj-1.yaml" in keep
+    assert "subjects/cohort.yaml" not in keep
+    again = resolved(load_bundle(bundle(tree, only=keep)))
+    assert again.provenance == res.provenance
+    assert again.run.payload_sha256 == res.run.payload_sha256
+
+
+def test_a_bundle_entry_needs_a_kind_and_its_hash(tree: Path) -> None:
     entries = json.loads(bundle(tree))
     entries[0]["text"] += "\n# edited\n"
     with pytest.raises(ConfigError, match="does not match its sha256"):
+        load_bundle(entries)
+    entries = json.loads(bundle(tree))
+    del entries[0]["kind"]
+    with pytest.raises(ConfigError, match="kind is None"):
         load_bundle(entries)
 
 
@@ -517,3 +696,43 @@ def test_a_bundle_keeps_the_hash_of_a_file_with_a_bom(tree: Path) -> None:
     path = tree / "tasks/task-a.yaml"
     path.write_bytes(b"\xef\xbb\xbf" + path.read_bytes())
     assert load_bundle(bundle(tree)).hashes == load_layered(tree).hashes
+
+
+def test_references_without_a_tree_need_a_root(tmp_path: Path) -> None:
+    with pytest.raises(ConfigError, match="need a root"):
+        bundle(None, [], references=["device_configs/a.yaml"])
+    root = tmp_path / "refs"
+    (root / "device_configs").mkdir(parents=True)
+    (root / "device_configs/a.yaml").write_text("x: 1\n", encoding="utf-8")
+    [entry] = json.loads(
+        bundle(None, [], references=["device_configs/a.yaml"], reference_root=root)
+    )
+    assert (entry["label"], entry["kind"]) == ("device_configs/a.yaml", "reference")
+
+
+def test_todays_loader_refuses_a_path_in_two_tree_files_by_default(
+    tmp_path: Path,
+) -> None:
+    root = write(
+        tmp_path / "t", {"tasks/a.yaml": {"tasks": {"task-a": {"version": 1}}}}
+    )
+    write(root, {"tasks/b.yaml": {"tasks": {"task-a": {"version": 2}}}})
+    with pytest.raises(ConfigError, match="tasks.task-a.version: defined in"):
+        load_config(root)
+    assert load_config(root, exclusive=False).document.tasks["task-a"].version == 2
+
+
+def test_todays_resolve_reports_essential_overrides_too(tmp_path: Path) -> None:
+    root = write(tmp_path / "old", OLD_TREE)
+    req = RunRequest.session("setup-x", SUBJ, "task-a", run_id=RUN_ID)
+    res = resolve(load_config(root), req, package_defaults=DEFAULTS)
+    [override] = res.overrides
+    assert (override.pointer, override.value) == ("/settings/barcode/bits", 12)
+    assert [o.level for o in override.replaced] == ["setup"]
+
+
+def test_two_state_files_may_not_write_one_path(tree: Path) -> None:
+    state = {"subjects": {SUBJ: {"state": {"tasks": {"task-a": {"level": 3}}}}}}
+    write(tree, {"state/a.yaml": state, "state/b.yaml": state})
+    with pytest.raises(ConfigError, match="state/a.yaml:.* and state/b.yaml:"):
+        load_layered(tree)
