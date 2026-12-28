@@ -3,6 +3,7 @@ converter and source bundle."""
 
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 from typing import Any
@@ -315,26 +316,64 @@ def test_restating_an_identity_key_is_not_an_override(
     assert load_layered(tree, [f]).document.subjects[SUBJ].id == "sub-0001"
 
 
-def test_measured_state_is_overridden_by_state_files_only(
+def state(**tasks: Any) -> dict[str, Any]:
+    return {"subjects": {SUBJ: {"state": {"tasks": tasks}}}}
+
+
+def test_a_later_source_replaces_a_subjects_state_whole(
     tree: Path, tmp_path: Path
 ) -> None:
-    def state(level: int) -> dict[str, Any]:
-        return {"subjects": {SUBJ: {"state": {"tasks": {"task-a": {"level": level}}}}}}
+    write(tree, {"state/subj-1.yaml": state(**{"task-a": {"level": 3, "n": 1}})})
+    res = resolved(load_layered(tree))
+    assert payload_leaves(res.run)["/state/n"] == 1
+    assert res.state_source == "state/subj-1.yaml"
+    f = extra(tmp_path, "state.yaml", state(**{"task-a": {"level": 9}}))
+    again = resolved(load_layered(tree, [f]))
+    assert value(again, "/state/level") == 9
+    assert "/state/n" not in payload_leaves(again.run)  # not merged key by key
+    assert again.state_source == "cli:-f[0]:state.yaml"
+    replaced = again.provenance["/state/level"].overrode
+    assert [(o.file, o.value) for o in replaced] == [("state/subj-1.yaml", 3)]
+    assert again.run.state_revision != res.run.state_revision
 
-    write(tree, {"state/subj-1.yaml": state(3)})
-    assert value(resolved(load_layered(tree)), "/state/level") == 3
-    with pytest.raises(ConfigError) as err:
-        load_layered(tree, [extra(tmp_path, "state.yaml", state(9))])
-    assert str(err.value).startswith(
-        f"subjects.{SUBJ}.state.tasks.task-a.level: measured state and calibrations"
+
+def test_state_submitted_in_a_bundle_needs_no_file(tree: Path) -> None:
+    write(tree, {"state/subj-1.yaml": state(**{"task-a": {"level": 3}})})
+    on_disk = resolved(load_layered(tree))
+    entries = [e for e in json.loads(bundle(tree)) if e["kind"] != "state"]
+    text = yaml.safe_dump({"schema_version": 3, **state(**{"task-a": {"level": 3}})})
+    sha = hashlib.sha256(text.encode()).hexdigest()
+    entries.append(
+        {"label": "request:state", "kind": "state", "sha256": sha, "text": text}
     )
+    submitted = resolved(load_bundle(entries))
+    assert submitted.run.state_revision == on_disk.run.state_revision
+    assert submitted.run.payload_sha256 == on_disk.run.payload_sha256
+    assert submitted.state_source == "request:state"
+    assert submitted.provenance["/state/level"].origin.file == "request:state"
+
+
+def test_a_state_source_holds_state_only(tree: Path) -> None:
+    bad = {"subjects": {SUBJ: {"state": {}, "id": "sub-0009"}}}
+    write(tree, {"state/subj-1.yaml": bad})
+    with pytest.raises(ConfigError, match="a state source holds state only"):
+        load_layered(tree)
+
+
+def test_state_cannot_be_removed_with_inherit(tree: Path, tmp_path: Path) -> None:
+    write(tree, {"state/subj-1.yaml": state(**{"task-a": {"level": 3}})})
+    f = extra(tmp_path, "s.yaml", {"subjects": {SUBJ: {"state": "<inherit>"}}})
+    with pytest.raises(ConfigError, match="cannot be removed with <inherit>"):
+        load_layered(tree, [f])
 
 
 def test_a_calibration_cannot_be_overridden_by_a_config_file(
     tree: Path, tmp_path: Path
 ) -> None:
     write(tree, {"state/machines.rig-a.yaml": calibration(1.0)})
-    with pytest.raises(ConfigError, match="calibration.slope: measured state"):
+    with pytest.raises(
+        ConfigError, match="calibration.slope: a valve calibration is measured state"
+    ):
         load_layered(tree, [extra(tmp_path, "cal.yaml", calibration(2.0))])
 
 

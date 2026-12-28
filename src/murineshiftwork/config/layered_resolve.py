@@ -683,7 +683,10 @@ def resolve_layered(
         )
     provenance = Provenance(entries)
     run = run.model_copy(update={"provenance": FrozenDict(provenance.winners())})
-    return Resolution(run, provenance)
+    state_source = (
+        config.state_sources.get(request.subject) if request.subject else None
+    )
+    return Resolution(run, provenance, state_source)
 
 
 def _owner_settings(raw: Mapping[str, Any], level: Level, owner: KeyPath) -> Any:

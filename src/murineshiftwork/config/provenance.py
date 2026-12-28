@@ -301,13 +301,24 @@ class Resolution:
     Attributes:
         run: the frozen, hashed payload that is sent, stored and bound.
         provenance: where every leaf of ``run`` came from; never hashed.
+        state_source: for a session, the label of the source the subject's state
+            came from (a ``state/`` file of the tree, a subject's file, an ``-f``
+            file or a request's state entry), where its update after the run
+            belongs; ``None`` when no source holds state for the subject or the
+            resolve does not record it.
     """
 
-    __slots__ = ("provenance", "run")
+    __slots__ = ("provenance", "run", "state_source")
 
-    def __init__(self, run: ResolvedRun, provenance: Provenance) -> None:
+    def __init__(
+        self,
+        run: ResolvedRun,
+        provenance: Provenance,
+        state_source: str | None = None,
+    ) -> None:
         self.run = run
         self.provenance = provenance
+        self.state_source = state_source
 
     def __repr__(self) -> str:
         return f"Resolution(run={self.run.run_id}, {self.provenance!r})"

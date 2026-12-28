@@ -47,29 +47,40 @@ select the entries by name, whichever file holds them, and select within the
 overlays of the selected owners. Because names are unique and overlays live in their
 owner's file, every key path of the tree is written by exactly one file.
 
-**Order of files.** Tree files first, then ``state/`` files (msw-written subject state
-and valve calibrations, applied over the hand-written values; two state files writing
-one key path are refused), then ``-f`` files in
-command-line order. ``-f`` files follow the same rules as tree files (definitions,
-owners, overlays, the single-owner rule) but may define names the tree defines: a
-later ``-f`` file overrides the same key path of the tree or of an earlier ``-f``
-file, and the value it replaced is kept (``history``) for provenance. The inherit
-marker (``<inherit>``) removes what an earlier file set at a key; in a tree file
-there is nothing earlier to remove, so it is meaningful in ``-f`` files only.
+**Order of files.** Tree files first, then state sources, then the run's own
+fragments (``-f`` files and fragments submitted with a request, labelled
+``request:<name>``), each group in the order given. ``-f`` files follow the same
+rules as tree files (definitions, owners, overlays, the single-owner rule) but may
+define names the tree defines: a later one overrides the same key path of the tree
+or of an earlier one, and the value it replaced is kept (``history``) for
+provenance. The inherit marker (``<inherit>``) removes what an earlier file set at
+a key; in a tree file there is nothing earlier to remove, so it is meaningful in
+``-f`` files only.
+
+**State.** A subject's measured state (``subjects.<s>.state``) comes from a
+``state/`` file of the tree (msw writes them), from any ``-f`` file, or from a
+bundle entry of kind ``state`` (an agent submitting state with no file on disk).
+State sources hold state and valve calibrations only. A later source replaces a
+subject's state as a whole, never key by key, and the replaced values are recorded;
+so the state in force, its revision and the payload hash are those of one source,
+named in :attr:`LayeredConfig.state_sources`. Two ``state/`` files of one tree
+holding one subject's state, or one calibration, are refused: file order would
+decide. The run's fragments come after the state so that state submitted with a
+run replaces what the tree holds.
 
 **What no later file may override.**
 
 - Identity keys, the names and ids a run selects by (:func:`is_identity`): an
   entity's ``id``, a setup's ``machine``, a subject's ``identity.subject_id``,
   ``animal_id``, ``ear_tag`` and ``rfid``.
-- Measured state and calibrations (:func:`is_measured`): a subject's ``state`` and a
-  valve's ``calibration``. Only a ``state/`` file may replace them; a ``-f`` file may
-  carry them where nothing wrote them before (a run with no tree).
+- Valve calibrations (:func:`is_calibration`): only a state source may replace
+  them.
 - Service endpoints, tokens and secret references under a machine's ``services``:
   refused in every file (:func:`check_endpoints`); they belong to the host file.
 
-Restating the value already in force is not an override. Removing an identity key
-or measured state with the inherit marker is refused like an override.
+Restating the value already in force is not an override. Removing an identity key,
+a calibration or a subject's state with the inherit marker is refused like an
+override.
 
 Every other value may be overridden by any later level; :mod:`.layered_resolve`
 reports overrides of essential parameters instead of refusing them.
@@ -123,8 +134,11 @@ from murineshiftwork.config.merge import (
     History,
     KeyPath,
     MergeEvent,
+    _attach,
+    _take,
     deep_merge,
     get_path,
+    is_inherit,
     to_jsonable,
 )
 from murineshiftwork.config.models import (
@@ -179,7 +193,28 @@ _NOT_IN_OWNER: Final = frozenset(
 IDENTITY_FIELDS: Final = frozenset({"subject_id", "animal_id", "ear_tag", "rfid"})
 """Fields of a subject's ``identity`` that name the animal."""
 
-FragmentEntryKind = Literal["fragment", "reference"]
+BundleEntryKind = Literal["fragment", "state", "reference"]
+"""What a source bundle entry is: a config fragment, measured state (read as a
+``state/`` file wherever it came from) or a file a device references."""
+
+REQUEST_PREFIX: Final = "request:"
+"""Label prefix of a fragment submitted with a request rather than read from a file;
+it takes part in the run as an ``-f`` file does."""
+
+
+def source_kind(
+    label: str,
+    source_id: str | None = None,
+    kinds: Mapping[str, FragmentKind] | None = None,
+) -> FragmentKind:
+    """What a fragment is: the kind given for its label (a bundle entry's), else by
+    its label: ``state/...`` is state, ``cli:-f[...]`` and ``request:...`` are the
+    run's own, anything else is a tree file."""
+    if kinds and label in kinds:
+        return kinds[label]
+    if label.startswith(REQUEST_PREFIX):
+        return "cli"
+    return fragment_kind(label, source_id)
 
 
 def is_identity(path: KeyPath) -> bool:
@@ -202,6 +237,11 @@ def is_measured(path: KeyPath) -> bool:
     or a valve's ``calibration``."""
     if len(path) >= 3 and path[0] == "subjects" and path[2] == "state":
         return True
+    return is_calibration(path)
+
+
+def is_calibration(path: KeyPath) -> bool:
+    """Whether ``path`` is (inside) a valve's ``calibration``."""
     return (
         len(path) >= 7
         and path[0] == "machines"
@@ -268,7 +308,7 @@ def check_layered_fragment(
     for key, value in body.items():
         if value is not None and not isinstance(value, Mapping):
             raise ConfigError(f"{label}: section {key!r} must be a mapping")
-    if RUN in body and fragment_kind(label, source_id) != "cli":
+    if RUN in body and source_kind(label, source_id) != "cli":
         raise ConfigError(
             f"{label}: the run section belongs to the run's own -f files, not the tree"
         )
@@ -295,6 +335,9 @@ def place_fragment(
     """
     lines = dict(lines or {})
     if kind == "state":
+        problem = state_problem(body)
+        if problem:
+            raise ConfigError(f"{label}: {problem}")
         return FileRole(label, kind), dict(body), lines
     owners = tuple(
         (section, str(name))
@@ -349,6 +392,70 @@ def place_fragment(
         for path, line in lines.items()
     }
     return FileRole(label, kind, owners, owner, overlays), placed, moved
+
+
+def state_problem(body: Mapping[str, Any]) -> str | None:
+    """Why a state source holds more than measured state, or ``None``: it may hold
+    ``subjects.<s>.state`` and ``machines.<m>.boxes.<b>.valves.<n>.calibration``."""
+    for key, section in body.items():
+        if key == "subjects":
+            for name, entry in (section or {}).items():
+                extra = sorted(str(k) for k in (entry or {}) if k != "state")
+                if extra:
+                    return (
+                        f"subjects.{name}.{extra[0]}: a state source holds state only"
+                    )
+        elif key == "machines":
+            for name, machine in (section or {}).items():
+                for path, _ in _leaf_paths(machine, ("machines", str(name))):
+                    if not is_calibration(path):
+                        return (
+                            f"{'.'.join(path)}: a state source holds valve "
+                            "calibrations only"
+                        )
+        else:
+            return f"{key}: a state source holds subjects' state and calibrations only"
+    return None
+
+
+def _leaf_paths(value: Any, path: KeyPath) -> Iterable[tuple[KeyPath, Any]]:
+    if isinstance(value, Mapping) and value and not is_calibration(path):
+        for key, sub in value.items():
+            yield from _leaf_paths(sub, (*path, str(key)))
+    else:
+        yield path, value
+
+
+def check_state_files(
+    placed: Sequence[tuple[str, Mapping[str, Any]]],
+    roles: Mapping[str, FileRole],
+    source_id: str | None,
+    line_of: Any,
+) -> None:
+    """Refuse a subject whose state two ``state/`` files of the tree hold: the
+    later file would replace the earlier whole, so file order would decide.
+
+    Raises:
+        ConfigError: one line per subject, naming both files.
+    """
+    first: dict[str, str] = {}
+    problems = []
+    for label, body in placed:
+        if roles[label].kind != "state" or fragment_kind(label, source_id) != "state":
+            continue
+        for name, entry in (body.get("subjects") or {}).items():
+            if not isinstance(entry, Mapping) or "state" not in entry:
+                continue
+            path = ("subjects", str(name), "state")
+            if str(name) in first:
+                problems.append(
+                    f"{'.'.join(path)}: in {_at(first[str(name)], path, line_of)} and "
+                    f"{_at(label, path, line_of)}; a subject's state belongs in one "
+                    "state file"
+                )
+            first.setdefault(str(name), label)
+    if problems:
+        raise ConfigError("\n".join(problems))
 
 
 def defined_names(role: FileRole, body: Mapping[str, Any]) -> list[tuple[KeyPath, str]]:
@@ -413,6 +520,9 @@ class LayeredConfig(LoadedConfig):
     hashes: dict[str, str] = field(default_factory=dict)
     references: dict[str, str] | None = None
     reference_root: Path | None = None
+    state_sources: dict[str, str] = field(default_factory=dict)
+    """Per subject, the label of the source its state came from: a ``state/`` file
+    of the tree, a subject's own file, an ``-f`` file or a request's state entry."""
 
     def written_key(self, label: str | None, path: KeyPath) -> KeyPath:
         """The key path as written in file ``label`` of the internal ``path``: an
@@ -470,8 +580,12 @@ def merge_layered(
     claims: ClaimSet | None = None,
     references: dict[str, str] | None = None,
     reference_root: Path | None = None,
+    kinds: Mapping[str, FragmentKind] | None = None,
 ) -> LayeredConfig:
     """Merge parsed fragments into one master document and check it.
+
+    ``kinds`` gives the kind of a fragment by label where its label does not say it
+    (a bundle's state entries); see :func:`source_kind`.
 
     Order: tree files, then ``state/`` files, then ``-f`` files, each group in the
     order given (see the module docstring for the rules).
@@ -491,7 +605,7 @@ def merge_layered(
             (label, check_layered_fragment(frag, label, source.id))
             for label, frag in fragments
         ),
-        key=lambda item: order[fragment_kind(item[0], source.id)],
+        key=lambda item: order[source_kind(item[0], source.id, kinds)],
     )
     checked, orphans = _drop_orphan_state(checked, root or Path(), source.id)
     roles: dict[str, FileRole] = {}
@@ -499,7 +613,7 @@ def merge_layered(
     placed: list[tuple[str, dict[str, Any]]] = []
     named: list[tuple[KeyPath, str]] = []
     for label, body in checked:
-        kind = fragment_kind(label, source.id)
+        kind = source_kind(label, source.id, kinds)
         role, internal, at = place_fragment(label, body, kind, (lines or {}).get(label))
         roles[label], placed_lines[label] = role, at
         placed.append((label, internal))
@@ -514,9 +628,15 @@ def merge_layered(
         return None
 
     check_unique_names(named, line_of)
-    # state files hold no names; two of them writing one path is refused as in a tree
+    check_state_files(placed, roles, source.id, line_of)
+    # calibrations of two state files of the tree: one path, one file
     check_exclusive(
-        [(label, body) for label, body in placed if roles[label].kind == "state"],
+        [
+            (label, body)
+            for label, body in placed
+            if roles[label].kind == "state"
+            and fragment_kind(label, source.id) == "state"
+        ],
         lines,
         source.id,
     )
@@ -529,10 +649,13 @@ def merge_layered(
             data = to_jsonable(body)
         except (TypeError, ValueError) as exc:
             raise ConfigError(f"{label}: {exc}") from exc
+        taken = _take_states(raw, data, sources, history, label)
         deep_merge(
             raw, data, sources, label, inherit="drop", history=history, events=events
         )
-    check_protected(raw, sources, history, events, line_of, source.id)
+        for path, replaced in taken.items():
+            _attach(replaced, get_path(raw, path), path, history)
+    check_protected(raw, sources, history, events, line_of, source.id, kinds)
     check_endpoints(raw, sources, line_of)
     problems = shape_problems(raw)
     if problems:
@@ -581,7 +704,48 @@ def merge_layered(
         hashes=dict(hashes or {}),
         references=references,
         reference_root=reference_root,
+        state_sources=_state_sources(raw, sources),
     )
+
+
+def _take_states(
+    raw: dict[str, Any],
+    data: Mapping[str, Any],
+    sources: dict[KeyPath, str],
+    history: History[str],
+    label: str,
+) -> dict[KeyPath, list[Any]]:
+    """Remove each subject's state that ``data`` brings anew, so the new state
+    replaces it whole, never key by key; return what was removed, by path, to be
+    recorded as replaced.
+
+    Raises:
+        ConfigError: ``data`` removes a subject's state with the inherit marker.
+    """
+    out: dict[KeyPath, list[Any]] = {}
+    for name, entry in (data.get("subjects") or {}).items():
+        if not isinstance(entry, Mapping) or "state" not in entry:
+            continue
+        path: KeyPath = ("subjects", name, "state")
+        if is_inherit(entry["state"]):
+            raise ConfigError(
+                f"{'.'.join(path)}: cannot be removed with <inherit> (in {label})"
+            )
+        old = get_path(raw, path)
+        if old is not None:
+            out[path] = _take(old, path, sources, history)
+            del raw["subjects"][name]["state"]
+    return out
+
+
+def _state_sources(
+    raw: Mapping[str, Any], sources: Mapping[KeyPath, str]
+) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for path, label in sources.items():
+        if len(path) >= 3 and path[0] == "subjects" and path[2] == "state":
+            out.setdefault(path[1], label)
+    return {name: out[name] for name in raw.get("subjects") or {} if name in out}
 
 
 def check_protected(
@@ -591,9 +755,12 @@ def check_protected(
     events: Sequence[MergeEvent[str]],
     line_of: Any,
     source_id: str | None = None,
+    kinds: Mapping[str, FragmentKind] | None = None,
 ) -> None:
-    """Refuse a later file that overrides an identity key, measured state or a
-    calibration (see the module docstring).
+    """Refuse a later file that overrides an identity key or a calibration, or
+    removes either or a subject's state with the inherit marker (see the module
+    docstring). A subject's state is replaced whole by a later source; that is not
+    refused.
 
     Raises:
         ConfigError: one line per override, naming both files and lines.
@@ -611,10 +778,12 @@ def check_protected(
             problems.append(
                 f"{'.'.join(path)}: an identity key cannot be overridden {where}"
             )
-        elif is_measured(path) and fragment_kind(new_label, source_id) != "state":
+        elif (
+            is_calibration(path) and source_kind(new_label, source_id, kinds) != "state"
+        ):
             problems.append(
-                f"{'.'.join(path)}: measured state and calibrations are written by "
-                f"msw in state/, not overridden by a config file {where}"
+                f"{'.'.join(path)}: a valve calibration is measured state, written "
+                f"by msw, not overridden by a config file {where}"
             )
 
     for leaf, replaced in history.items():
@@ -838,7 +1007,7 @@ def bundle_entries(
     """The source bundle of a tree and ``-f`` files.
 
     One entry per file, ``{label, kind, sha256, text}``: the fragments in load order
-    (``kind: fragment``), then the referenced files (``references``, paths relative
+    (``kind: state`` for ``state/`` files, ``fragment`` for the others), then the referenced files (``references``, paths relative
     to the root, or to ``reference_root`` when there is no tree; ``kind:
     reference``, labelled by that path). ``text`` is the file's bytes as UTF-8, a
     BOM included, so the sha256 of the text is the file's hash. ``only`` keeps just
@@ -853,7 +1022,7 @@ def bundle_entries(
     keep = set(only) if only is not None else None
     out: list[dict[str, str]] = []
 
-    def entry(label: str, kind: FragmentEntryKind, path: Path) -> dict[str, str]:
+    def entry(label: str, kind: BundleEntryKind, path: Path) -> dict[str, str]:
         data = path.read_bytes()
         return {
             "label": label,
@@ -864,7 +1033,8 @@ def bundle_entries(
 
     for label, path in labelled_files(base, extra_files, source_id):
         if keep is None or label in keep:
-            out.append(entry(label, "fragment", path))
+            kind = fragment_kind(label, source_id)
+            out.append(entry(label, "state" if kind == "state" else "fragment", path))
     wanted = sorted(set(references))
     if wanted and ref_base is None:
         raise UnresolvedReferenceError(
@@ -896,13 +1066,17 @@ def load_bundle(
 ) -> LayeredConfig:
     """Load a master document from a source bundle, with the bundle's labels.
 
-    Each entry's ``kind`` says whether it is a fragment or a referenced file; its
-    label says, as for files, whether a fragment is a tree, ``state/`` or ``-f``
-    file.
+    Each entry's ``kind`` says what it is. A ``state`` entry is read as a ``state/``
+    file whatever its label (``request:<name>`` for state an agent submits with
+    the run), so it folds into the subjects' state, replaces a subject's state
+    whole, and counts in the state revision and the payload hash. A ``fragment``
+    entry is a tree file or the run's own (``cli:-f[...]``, ``request:...``) by its
+    label; a ``reference`` entry is a file a device references.
 
     Raises:
-        ConfigError: an entry has no valid ``kind`` or its text does not match its
-            sha256, and as :func:`merge_layered`.
+        ConfigError: an entry has no valid ``kind``, a fragment is labelled as a
+            ``state/`` file, or its text does not match its sha256; and as
+            :func:`merge_layered`.
     """
     entries = json.loads(data) if isinstance(data, str) else data
     source = source or RunSource()
@@ -910,20 +1084,29 @@ def load_bundle(
     lines: dict[str, dict[KeyPath, int]] = {}
     hashes: dict[str, str] = {}
     references: dict[str, str] = {}
+    kinds: dict[str, FragmentKind] = {}
     for entry in entries:
         label, text, kind = entry["label"], entry["text"], entry.get("kind")
-        if kind not in ("fragment", "reference"):
+        if kind not in ("fragment", "state", "reference"):
             raise ConfigError(
-                f"bundle entry {label}: kind is {kind!r}, expected fragment or reference"
+                f"bundle entry {label}: kind is {kind!r}, expected fragment, state "
+                "or reference"
             )
         if _sha(text) != entry["sha256"]:
             raise ConfigError(f"bundle entry {label}: text does not match its sha256")
         hashes[label] = entry["sha256"]
-        if kind == "fragment":
-            parsed, lines[label] = load_yaml_lines(text.removeprefix("﻿"), label)
-            fragments.append((label, parsed))
-        else:
+        if kind == "reference":
             references[label] = text
+            continue
+        if kind == "state":
+            kinds[label] = "state"
+        elif source_kind(label, source.id) == "state":
+            raise ConfigError(
+                f"bundle entry {label}: a fragment labelled as a state file; give it "
+                "kind state"
+            )
+        parsed, lines[label] = load_yaml_lines(text.removeprefix("\ufeff"), label)
+        fragments.append((label, parsed))
     return merge_layered(
         fragments,
         lines=lines,
@@ -931,6 +1114,7 @@ def load_bundle(
         source=source,
         claims=claims,
         references=references,
+        kinds=kinds,
     )
 
 
@@ -987,7 +1171,9 @@ __all__ = [
     "check_unique_names",
     "entity_document",
     "is_identity",
+    "is_calibration",
     "is_measured",
+    "source_kind",
     "load_bundle",
     "load_layered",
     "merge_layered",
