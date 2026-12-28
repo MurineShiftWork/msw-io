@@ -418,6 +418,21 @@ def state_problem(body: Mapping[str, Any]) -> str | None:
     return None
 
 
+def is_state_document(body: Any) -> bool:
+    """Whether a fragment holds measured state only (a subject's state, a valve
+    calibration) and some of it: a state document, read as a ``state/`` file
+    wherever it comes from (an ``-f`` file, a run's returned state)."""
+    if not isinstance(body, Mapping):
+        return False
+    rest = {k: v for k, v in body.items() if k != "schema_version"}
+    if not rest or state_problem(rest) is not None:
+        return False
+    subjects = rest.get("subjects") or {}
+    return bool(rest.get("machines")) or any(
+        isinstance(e, Mapping) and "state" in e for e in subjects.values()
+    )
+
+
 def _leaf_paths(value: Any, path: KeyPath) -> Iterable[tuple[KeyPath, Any]]:
     if isinstance(value, Mapping) and value and not is_calibration(path):
         for key, sub in value.items():
@@ -585,7 +600,8 @@ def merge_layered(
     """Merge parsed fragments into one master document and check it.
 
     ``kinds`` gives the kind of a fragment by label where its label does not say it
-    (a bundle's state entries); see :func:`source_kind`.
+    (a bundle's state entries); see :func:`source_kind`. A run's own fragment that
+    is a state document (:func:`is_state_document`) is a state source too.
 
     Order: tree files, then ``state/`` files, then ``-f`` files, each group in the
     order given (see the module docstring for the rules).
@@ -599,6 +615,11 @@ def merge_layered(
             the entity part does not validate; each problem names its file and line.
     """
     source = source or RunSource()
+    # a run's own fragment holding state only is a state document, as a state/ file
+    kinds = dict(kinds or {})
+    for label, frag in fragments:
+        if source_kind(label, source.id, kinds) == "cli" and is_state_document(frag):
+            kinds[label] = "state"
     order = {"tree": 0, "state": 1, "cli": 2}
     checked = sorted(
         (

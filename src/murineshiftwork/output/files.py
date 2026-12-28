@@ -17,12 +17,14 @@ valid prefix and at most one cut last line, which readers drop. The file is crea
 exclusively, so a second connector for the same session cannot interleave lines, and
 each update must carry this run's id and the next ``seq``.
 
-**State.** :meth:`FilesConnector.apply_state` loads the config tree, applies the
-subject's updates to its merged ``state`` branch
-(:func:`~murineshiftwork.output.state_apply.apply_subject_state`) and writes the whole
-branch to ``state/<subject>.yaml`` atomically. That file is a fragment rooted at
-``subjects:`` and is loaded after ``subjects/``, so it wins over any state in the
-subject file and the next load sees exactly the branch written. Comments in it are
+**State.** :meth:`FilesConnector.apply_state` loads the config tree
+(:func:`~murineshiftwork.config.layered.load_layered`), applies the subject's updates
+to its ``state`` branch (:func:`~murineshiftwork.output.state_apply.apply_subject_state`)
+and writes the whole branch atomically into the ``state/`` file that holds the
+subject's state, or ``state/<subject>.yaml`` when none does: a tree holds one state
+file per subject. A ``state/`` file is a fragment rooted at ``subjects:`` and is
+loaded after the hand-written files, so its state replaces any state in the subject
+file and the next load sees exactly the branch written. Comments in it are
 not kept: it is machine-written. The load, merge and write run under one OS file lock
 per config root (``state/.lock``), so runs ending together on one tree, or on a shared
 one, each find the other's result when they re-read the tree and none is lost. ``state/.lock`` is an untracked runtime file: config repos should
@@ -50,12 +52,12 @@ from typing import Any
 
 import yaml
 
-from murineshiftwork.config import SCHEMA_VERSION, load_config
+from murineshiftwork.config import SCHEMA_VERSION
+from murineshiftwork.config.layered import load_layered
 from murineshiftwork.io import _atomic_write_text
-from murineshiftwork.output.calibration_apply import apply_box_calibrations
-from murineshiftwork.output.state_apply import apply_subject_state
+from murineshiftwork.output.run_state import apply_run_state
 from murineshiftwork.session_model import BoundRecord, RunRecord, StateUpdate
-from murineshiftwork.session_model.state import NotApplied, StateApply, StateConflict
+from murineshiftwork.session_model.state import NotApplied, StateApply
 
 RUN_SUFFIX = ".msw.run.json"
 BOUND_SUFFIX = ".msw.bound.json"
@@ -145,8 +147,9 @@ class FilesConnector:
     def apply_state(
         self, updates: Sequence[StateUpdate], *, run_id: str, started_at: datetime
     ) -> StateApply:
-        """Apply the run's subject updates to ``state/<subject>.yaml`` and its
-        valve calibrations to ``state/machines.<machine>.yaml``.
+        """Apply the run's subject updates to the subject's ``state/`` file and its
+        valve calibrations to ``state/machines.<machine>.yaml``
+        (:func:`~murineshiftwork.output.run_state.apply_run_state`).
 
         Updates for other target kinds are reported as not applied.
 
@@ -161,124 +164,23 @@ class FilesConnector:
                     for u in updates
                 ]
             )
-        subjects = sorted(
-            {u.target.name for u in updates if u.target.kind == "subject"}
-        )
-        boxes = sorted(
-            {
-                (u.target.id or "", u.target.name)
-                for u in updates
-                if u.target.kind == "box"
-            }
-        )
-        applied: list[str] = []
-        conflicts: list[StateConflict] = []
-        not_applied = [
-            NotApplied(
-                update_uuid=u.update_uuid,
-                reason=f"the files connector does not write {u.target.kind} state",
-            )
-            for u in updates
-            if u.target.kind not in ("subject", "box")
-        ]
         with _state_lock(self.config_root):
-            return self._apply_locked(
-                updates,
-                run_id,
-                started_at,
-                subjects,
-                boxes,
-                applied,
-                conflicts,
-                not_applied,
-            )
+            return self._apply_locked(updates, run_id, started_at)
 
     def _apply_locked(
-        self,
-        updates: Sequence[StateUpdate],
-        run_id: str,
-        started_at: datetime,
-        subjects: list[str],
-        boxes: list[tuple[str, str]],
-        applied: list[str],
-        conflicts: list[StateConflict],
-        not_applied: list[NotApplied],
+        self, updates: Sequence[StateUpdate], run_id: str, started_at: datetime
     ) -> StateApply:
         """The load, apply and write of :meth:`apply_state`; the caller holds the lock."""
         assert self.config_root is not None
-        document = load_config(self.config_root).document if subjects or boxes else None
-        for machine, box in boxes:
-            own = [
-                u
-                for u in updates
-                if u.target.kind == "box"
-                and u.target.name == box
-                and (u.target.id or "") == machine
-            ]
-            assert document is not None
-            known = document.machines.get(machine)
-            box_doc = known.boxes.get(box) if known is not None else None
-            missing = [
-                u
-                for u in own
-                if box_doc is None
-                or _valve_of(u) not in {str(n) for n in box_doc.valves}
-            ]
-            not_applied += [
-                NotApplied(
-                    update_uuid=u.update_uuid,
-                    reason=f"no valve {_valve_of(u)} in box {box!r} of machine "
-                    f"{machine!r}",
-                )
-                for u in missing
-            ]
-            own = [u for u in own if u not in missing]
-            if not own or box_doc is None:
-                continue
-            current = {
-                str(n): v.calibration.model_dump(mode="json", exclude_none=True)
-                for n, v in box_doc.valves.items()
-                if v is not None and v.calibration is not None
-            }
-            done = apply_box_calibrations(current, own, run_id=run_id)
-            if done.result.applied:
-                self._write_calibrations(
-                    machine,
-                    box,
-                    {
-                        _valve_of(u): done.calibrations[_valve_of(u)]
-                        for u in own
-                        if u.update_uuid in done.result.applied
-                    },
-                )
-            applied += done.result.applied
-            conflicts += done.result.conflicts
-            not_applied += done.result.not_applied
-        for subject in subjects:
-            own = [
-                u
-                for u in updates
-                if u.target.kind == "subject" and u.target.name == subject
-            ]
-            assert document is not None
-            if subject not in document.subjects:
-                not_applied += [
-                    NotApplied(update_uuid=u.update_uuid, reason="unknown subject")
-                    for u in own
-                ]
-                continue
-            state = document.subjects[subject].state.model_dump(
-                mode="json", exclude_none=True
-            )
-            done = apply_subject_state(
-                state, own, subject=subject, run_id=run_id, started_at=started_at
-            )
-            if done.result.applied:
-                self._write_state(subject, done.state)
-            applied += done.result.applied
-            conflicts += done.result.conflicts
-            not_applied += done.result.not_applied
-        return StateApply(applied=applied, conflicts=conflicts, not_applied=not_applied)
+        config = load_layered(self.config_root)
+        done = apply_run_state(
+            config.document, updates, run_id=run_id, started_at=started_at
+        )
+        for (machine, box), valves in done.calibrations.items():
+            self._write_calibrations(machine, box, valves)
+        for subject, state in done.subjects.items():
+            self._write_state(subject, state, config.state_sources.get(subject))
+        return done.result
 
     def _write_once(self, role: str, text: str) -> str:
         path = self.path(role)
@@ -312,17 +214,28 @@ class FilesConnector:
         text += yaml.safe_dump(fragment, sort_keys=False, allow_unicode=True)
         _atomic_write_text(path, text)
 
-    def _write_state(self, subject: str, state: dict[str, object]) -> None:
+    def _write_state(
+        self, subject: str, state: dict[str, object], source: str | None
+    ) -> None:
+        """Write the subject's state into the ``state/`` file that holds it, or into
+        ``state/<subject>.yaml`` when none does: one state file per subject, so the
+        tree never holds a subject's state twice. Other subjects in that file keep
+        theirs."""
         assert self.config_root is not None
         directory = self.config_root / STATE_DIR
         directory.mkdir(exist_ok=True)
-        fragment = {
-            "schema_version": SCHEMA_VERSION,
-            "subjects": {subject: {"state": state}},
-        }
+        path = directory / f"{subject}.yaml"
+        if source and source.startswith(STATE_DIR + "/"):
+            path = self.config_root / source
+        fragment: dict[str, Any] = {}
+        if path.is_file():
+            fragment = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        fragment["schema_version"] = SCHEMA_VERSION
+        entry = fragment.setdefault("subjects", {}).setdefault(subject, {})
+        entry["state"] = state
         text = "# Written by msw from the runs' state updates; not edited by hand.\n"
         text += yaml.safe_dump(fragment, sort_keys=False, allow_unicode=True)
-        _atomic_write_text(directory / f"{subject}.yaml", text)
+        _atomic_write_text(path, text)
 
 
 @contextlib.contextmanager
@@ -384,12 +297,6 @@ def _unlock(fd: int) -> None:
     import fcntl
 
     fcntl.flock(fd, fcntl.LOCK_UN)
-
-
-def _valve_of(update: StateUpdate) -> str:
-    from murineshiftwork.output.calibration_apply import calibration_valve
-
-    return calibration_valve(update)
 
 
 def _valve_key(valve: str) -> int | str:

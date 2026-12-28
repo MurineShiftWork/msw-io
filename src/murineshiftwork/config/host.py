@@ -61,9 +61,14 @@ class SecretDefinition(_Strict):
 
 
 class HostPolicy(_Strict):
-    """How this host treats a run resolved with other package versions."""
+    """How this host treats a run resolved with other package versions, and where
+    its runs' state updates go."""
 
     package_mismatch: Literal["refuse", "warn"] = "refuse"
+    state_write: Literal["tree", "return"] | None = None
+    """Where this machine's runs write their state: ``tree`` (the config tree's
+    ``state/``) or ``return`` (nothing on disk; the run's result carries it).
+    ``None`` leaves it to the run: ``tree`` with a config tree, else ``return``."""
 
 
 class HostFile(_Strict):

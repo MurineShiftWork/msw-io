@@ -158,3 +158,26 @@ class StateApply(DataModel):
     applied: list[UuidStr] = Field(default_factory=list)
     conflicts: list[StateConflict] = Field(default_factory=list)
     not_applied: list[NotApplied] = Field(default_factory=list)
+
+
+class ReturnedState(DataModel):
+    """The state a run returns instead of writing it (``state_write: return``).
+
+    The requester stores ``document`` and submits it with its next run as a state
+    source, with ``revision`` as the request's ``state_basis``.
+
+    Attributes:
+        subject: the run's subject; ``None`` for a run without one.
+        basis: the state revision the run started from.
+        revision: the subject's state revision in ``document``.
+        document: a state document, the shape of a ``state/`` file: the
+            subject's whole state branch and the valve calibrations the run set.
+            It holds state only, never a setting, endpoint or secret.
+        apply: what applying the run's updates did.
+    """
+
+    subject: str | None = None
+    basis: str | None = None
+    revision: str | None = None
+    document: dict[str, Any] = Field(default_factory=dict)
+    apply: StateApply = Field(default_factory=StateApply)

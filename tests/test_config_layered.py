@@ -373,10 +373,27 @@ def test_a_calibration_cannot_be_overridden_by_a_config_file(
     tree: Path, tmp_path: Path
 ) -> None:
     write(tree, {"state/machines.rig-a.yaml": calibration(1.0)})
+    config_file = calibration(2.0)
+    config_file["machines"]["rig-a"]["devices"] = {"bpod-1": {"port": "COM2"}}
     with pytest.raises(
         ConfigError, match="calibration.slope: a valve calibration is measured state"
     ):
-        load_layered(tree, [extra(tmp_path, "cal.yaml", calibration(2.0))])
+        load_layered(tree, [extra(tmp_path, "cal.yaml", config_file)])
+
+
+def test_an_f_file_of_state_only_is_a_state_source(tree: Path, tmp_path: Path) -> None:
+    # a run's returned state, submitted with the next run
+    returned: dict[str, Any] = {
+        "subjects": {SUBJ: {"state": {"tasks": {"task-a": {"level": 4}}}}}
+    }
+    f = extra(tmp_path, "returned.yaml", returned)
+    config = load_layered(tree, [f])
+    assert config.roles[f"cli:-f[0]:{f.name}"].kind == "state"
+    assert config.state_sources[SUBJ] == f"cli:-f[0]:{f.name}"
+    # with a setting beside it, it is a config file
+    returned["subjects"][SUBJ]["settings"] = {"barcode": {"bits": 3}}
+    g = extra(tmp_path, "mixed.yaml", returned)
+    assert load_layered(tree, [g]).roles[f"cli:-f[0]:{g.name}"].kind == "cli"
 
 
 def test_a_service_endpoint_is_refused_in_any_file(tree: Path, tmp_path: Path) -> None:

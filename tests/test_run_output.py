@@ -2,15 +2,26 @@
 
 from __future__ import annotations
 
-import shutil
 import uuid
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from config_v3_support import RUN_ID, S1, TREE, resolution_of
+import yaml
+from config_v3_support import (
+    PACKAGE_DEFAULTS,
+    PACKAGES,
+    RUN_ID,
+    S1,
+    TASK_VERSIONS,
+    TREE,
+    request,
+)
 from pydantic import ValidationError
 
-from murineshiftwork.config import load_config, state_revision
+from murineshiftwork.config import state_revision
+from murineshiftwork.config.layered import load_layered
+from murineshiftwork.config.layered_convert import convert_tree
+from murineshiftwork.config.layered_resolve import resolve_layered
 from murineshiftwork.output import (
     FilesConnector,
     OutputConnector,
@@ -251,8 +262,21 @@ def test_conflicts_become_run_result_warnings():
 @pytest.fixture
 def tree(tmp_path):
     root = tmp_path / "cfg"
-    shutil.copytree(TREE, root)
+    convert_tree(TREE, root)
     return root
+
+
+def _resolved(tree, setup, subject, task, **kw):
+    """A run of the master document in ``tree``, with the stand-in package."""
+    req = request(setup, subject, task, **kw)
+    res = resolve_layered(
+        load_layered(tree),
+        req,
+        package_defaults=PACKAGE_DEFAULTS[task],
+        task_version=TASK_VERSIONS[task],
+        package_versions=PACKAGES,
+    )
+    return res.run, res.provenance
 
 
 @pytest.fixture
@@ -267,9 +291,7 @@ def test_connector_implements_the_protocol(connector):
 
 
 def test_run_and_bound_records_are_written_once(tree, connector):
-    run, _ = resolution_of(load_config(tree), "setup-a", S1, "task_a")
-    from config_v3_support import request
-
+    run, _ = _resolved(tree, "setup-a", S1, "task_a")
     record = RunRecord(request=request("setup-a", S1, "task_a"), resolved=run)
     path = connector.store_run(record)
     assert path.endswith("base.msw.run.json")
@@ -302,7 +324,7 @@ def test_state_file_is_created_exclusively(tmp_path, tree):
 
 
 def test_apply_writes_state_that_the_next_resolve_reads(tree, connector):
-    run, _ = resolution_of(load_config(tree), "setup-a", S1, "task_a")
+    run, _ = _resolved(tree, "setup-a", S1, "task_a")
     updates = [
         update(
             0,
@@ -315,12 +337,10 @@ def test_apply_writes_state_that_the_next_resolve_reads(tree, connector):
     applied = connector.apply_state(updates, run_id=RUN_ID, started_at=T0)
     assert applied.applied == [updates[0].update_uuid] and not applied.conflicts
     assert (tree / "state" / f"{S1}.yaml").is_file()
-    again, prov = resolution_of(
-        load_config(tree), "setup-a", S1, "task_a", run_id=str(uuid.uuid4())
-    )
+    again, prov = _resolved(tree, "setup-a", S1, "task_a", run_id=str(uuid.uuid4()))
     assert again.state["curriculum"]["level"] == 13
     assert prov["/state/curriculum/level"].file == f"state/{S1}.yaml"
-    marker = load_config(tree).document.subjects[S1].state.updated
+    marker = load_layered(tree).document.subjects[S1].state.updated
     assert marker is not None and marker.revision == again.state_revision
     # The same run applied again changes nothing.
     second = connector.apply_state(updates, run_id=RUN_ID, started_at=T0)
@@ -371,7 +391,7 @@ def cal_update(
 def test_a_calibration_is_written_to_the_machine_fragment_and_read_back(
     tree, connector
 ):
-    original = load_config(tree).document.machines["machine-a"].boxes["box-a"]
+    original = load_layered(tree).document.machines["machine-a"].boxes["box-a"]
     before = original.valves[2].calibration.model_dump(mode="json", exclude_none=True)
     new = calibration("2026-12-01T09:00:00+00:00")
     done = connector.apply_state(
@@ -380,7 +400,7 @@ def test_a_calibration_is_written_to_the_machine_fragment_and_read_back(
     assert len(done.applied) == 1 and not done.conflicts
     fragment = tree / "state" / "machines.machine-a.yaml"
     assert fragment.is_file()
-    box = load_config(tree).document.machines["machine-a"].boxes["box-a"]
+    box = load_layered(tree).document.machines["machine-a"].boxes["box-a"]
     assert box.valves[2].calibration.provenance.run_id == RUN_ID
     # the other valves keep the machine file's calibrations
     assert box.valves[1].calibration == original.valves[1].calibration
@@ -406,7 +426,7 @@ def test_a_second_calibration_keeps_the_first_in_the_fragment(tree, connector):
     )
     update1 = update1.model_copy(update={"run_id": later})
     other.apply_state([update1], run_id=later, started_at=T0)
-    box = load_config(tree).document.machines["machine-a"].boxes["box-a"]
+    box = load_layered(tree).document.machines["machine-a"].boxes["box-a"]
     assert box.valves[2].calibration.provenance.run_id == RUN_ID
     assert box.valves[1].calibration.provenance.run_id == later
 
@@ -470,7 +490,7 @@ def test_concurrent_applies_to_one_subject_keep_both(tree, tmp_path):
 
     run_a, run_b = RUN_ID, OTHER_RUN
     basis = state_revision(
-        load_config(tree).document.subjects[S1].state.model_dump(mode="json")
+        load_layered(tree).document.subjects[S1].state.model_dump(mode="json")
     )
     barrier = threading.Barrier(2)
     errors: list[BaseException] = []
@@ -498,7 +518,7 @@ def test_concurrent_applies_to_one_subject_keep_both(tree, tmp_path):
     for t in threads:
         t.join()
     assert not errors
-    tasks = load_config(tree).document.subjects[S1].state.tasks
+    tasks = load_layered(tree).document.subjects[S1].state.tasks
     assert {"task_x", "task_y"} <= set(tasks)
 
 
@@ -512,7 +532,7 @@ def test_state_lock_file_is_ignored_by_the_loader(tree, connector):
     from murineshiftwork.config.loader import tree_files
 
     assert all(p.suffix == ".yaml" for p in tree_files(tree))
-    load_config(tree)
+    load_layered(tree)
 
 
 def test_state_of_a_removed_subject_is_skipped_with_a_warning(tree):
@@ -524,7 +544,7 @@ def test_state_of_a_removed_subject_is_skipped_with_a_warning(tree):
         "      tasks:\n        task_a:\n          level: 3\n",
         encoding="utf-8",
     )
-    loaded = load_config(tree)
+    loaded = load_layered(tree)
     assert "gone_subject" not in loaded.document.subjects
     messages = [str(w) for w in loaded.warnings if w.code == "orphan-state"]
     assert len(messages) == 1 and "state/gone_subject.yaml" in messages[0]
@@ -540,4 +560,101 @@ def test_a_broken_state_file_is_named_in_the_error(tree):
         encoding="utf-8",
     )
     with pytest.raises(ConfigError, match=f"state/{S1}.yaml"):
-        load_config(tree)
+        load_layered(tree)
+
+
+# --- one state file per subject, and state returned instead of written ------------------
+
+
+def test_state_is_written_into_the_state_file_that_holds_the_subject(tree, connector):
+    (tree / "state").mkdir(exist_ok=True)
+    held = tree / "state" / "cohort.yaml"
+    held.write_text(
+        f"schema_version: 3\nsubjects:\n  {S1}:\n    state:\n      tasks:\n"
+        "        task_a: {curriculum: {level: 12}}\n",
+        encoding="utf-8",
+    )
+    run, _ = _resolved(tree, "setup-a", S1, "task_a")
+    path = "/state/tasks/task_a/curriculum/level"
+    done = connector.apply_state(
+        [update(0, path, 13, basis=run.state_revision, before=12)],
+        run_id=RUN_ID,
+        started_at=T0,
+    )
+    assert len(done.applied) == 1
+    assert sorted(p.name for p in (tree / "state").glob("*.yaml")) == ["cohort.yaml"]
+    again, prov = _resolved(tree, "setup-a", S1, "task_a", run_id=str(uuid.uuid4()))
+    assert again.state["curriculum"]["level"] == 13
+    assert prov["/state/curriculum/level"].file == "state/cohort.yaml"
+
+
+def test_returned_state_writes_nothing_and_reads_back_as_a_state_source(tree, tmp_path):
+    from murineshiftwork.output.run_state import returned_state
+
+    config = load_layered(tree)
+    run, _ = _resolved(tree, "setup-a", S1, "task_a")
+    before = sorted(p.relative_to(tree) for p in tree.rglob("*"))
+    original = config.document.machines["machine-a"].boxes["box-a"]
+    cal_before = original.valves[2].calibration.model_dump(
+        mode="json", exclude_none=True
+    )
+    updates = [
+        update(0, "/state/tasks/task_a/curriculum/level", 13, basis=run.state_revision),
+        cal_update(1, calibration("2026-12-01T09:00:00+00:00"), before=cal_before),
+    ]
+    back = returned_state(
+        config.document,
+        updates,
+        subject=S1,
+        basis=run.state_revision,
+        run_id=RUN_ID,
+        started_at=T0,
+    )
+    assert sorted(p.relative_to(tree) for p in tree.rglob("*")) == before
+    assert len(back.apply.applied) == 2 and back.basis == run.state_revision
+    assert set(back.document) == {"schema_version", "subjects", "machines"}
+    valves = back.document["machines"]["machine-a"]["boxes"]["box-a"]["valves"]
+    assert valves[2]["calibration"]["provenance"]["run_id"] == RUN_ID
+    # submitted with the next run, it is that run's state and its basis
+    state_file = tmp_path / "returned.yaml"
+    state_file.write_text(yaml.safe_dump(back.document), encoding="utf-8")
+    res = resolve_layered(
+        load_layered(tree, [state_file]),
+        request("setup-a", S1, "task_a", state_basis=back.revision),
+        package_defaults=PACKAGE_DEFAULTS["task_a"],
+        task_version=TASK_VERSIONS["task_a"],
+    )
+    assert res.run.state["curriculum"]["level"] == 13
+    assert res.run.state_revision == back.revision
+
+
+def test_a_run_result_carries_the_returned_state():
+    from murineshiftwork.session_model import ReturnedState, RunResult
+
+    result = RunResult(
+        run_id=RUN_ID,
+        kind="session",
+        status="complete",
+        ok=True,
+        returned_state=ReturnedState(subject=S1, basis="a", revision="b"),
+    )
+    back = RunResult.from_json(result.to_json())
+    assert back.returned_state == result.returned_state
+    assert back.schema_version == "1.1"
+
+
+def test_the_host_policy_may_fix_where_state_goes():
+    from murineshiftwork.config.host import parse_host_file
+
+    host = parse_host_file(
+        {"schema_version": 3, "machine": "m", "policy": {"state_write": "return"}}
+    )
+    assert host.policy.state_write == "return"
+    assert (
+        parse_host_file({"schema_version": 3, "machine": "m"}).policy.state_write
+        is None
+    )
+    with pytest.raises(Exception, match="state_write"):
+        parse_host_file(
+            {"schema_version": 3, "machine": "m", "policy": {"state_write": "disk"}}
+        )
