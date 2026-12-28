@@ -451,6 +451,19 @@ def test_a_conflict_keeps_the_calibration_measured_later():
     assert done.result.conflicts[0].kept_run == RUN_ID
 
 
+def test_a_calibration_the_run_started_from_is_no_conflict_without_defaults():
+    from murineshiftwork.output.calibration_apply import apply_box_calibrations
+
+    measured = calibration("2026-11-01T09:00:00+00:00", run=OTHER_RUN)
+    started_from = {k: v for k, v in measured.items() if k != "fit"}
+    stored = {**started_from, "fit": {"model": "exponential"}}  # the model's default
+    new = calibration("2026-12-01T09:00:00+00:00")
+    done = apply_box_calibrations(
+        {"2": stored}, [cal_update(0, new, before=started_from)], run_id=RUN_ID
+    )
+    assert done.result.applied and not done.result.conflicts
+
+
 @pytest.mark.parametrize(
     ("kw", "match"),
     [
