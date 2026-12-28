@@ -134,18 +134,18 @@ from murineshiftwork.config.merge import (
     History,
     KeyPath,
     MergeEvent,
-    _attach,
-    _take,
+    attach_replaced,
     deep_merge,
     get_path,
     is_inherit,
+    take_leaves,
     to_jsonable,
 )
 from murineshiftwork.config.models import (
     SCHEMA_VERSION,
     SECTIONS,
     ConfigDocument,
-    _endpoint_keys,
+    endpoint_keys,
 )
 from murineshiftwork.config.resolve import _strict_json, check_reference
 from murineshiftwork.config.run import RunSource
@@ -654,7 +654,7 @@ def merge_layered(
             raw, data, sources, label, inherit="drop", history=history, events=events
         )
         for path, replaced in taken.items():
-            _attach(replaced, get_path(raw, path), path, history)
+            attach_replaced(replaced, get_path(raw, path), path, history)
     check_protected(raw, sources, history, events, line_of, source.id, kinds)
     check_endpoints(raw, sources, line_of)
     problems = shape_problems(raw)
@@ -733,7 +733,7 @@ def _take_states(
             )
         old = get_path(raw, path)
         if old is not None:
-            out[path] = _take(old, path, sources, history)
+            out[path] = take_leaves(old, path, sources, history)
             del raw["subjects"][name]["state"]
     return out
 
@@ -818,9 +818,7 @@ def check_endpoints(
     for m_name, machine in (raw.get("machines") or {}).items():
         services = machine.get("services") if isinstance(machine, Mapping) else None
         for s_name, service in (services or {}).items():
-            for where in _endpoint_keys(
-                service, f"machines.{m_name}.services.{s_name}"
-            ):
+            for where in endpoint_keys(service, f"machines.{m_name}.services.{s_name}"):
                 path = tuple(where.split("."))
                 problems.append(
                     f"{where}: endpoints and tokens belong in the host file "

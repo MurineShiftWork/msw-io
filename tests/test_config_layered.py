@@ -10,6 +10,8 @@ from typing import Any
 
 import pytest
 import yaml
+from msw_plugin_api.sections import ClaimSet, SectionClaim
+from pydantic import BaseModel, ConfigDict
 
 from murineshiftwork.config import (
     ConfigError,
@@ -408,6 +410,72 @@ def test_a_settings_block_is_still_typed(tree: Path, tmp_path: Path) -> None:
         load_layered(tree, [extra(tmp_path, "bad.yaml", bad)])
 
 
+class _Weigh(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    target_g: float
+
+
+WEIGH = SectionClaim("settings.hooks.weigh", _Weigh, owner="scale-hook")
+
+
+def _hooks_file(tmp_path: Path, name: str, owner: dict, hooks: dict) -> Path:
+    return extra(tmp_path, name, {**owner, "settings": {"hooks": hooks}})
+
+
+def test_a_disabled_hook_needs_no_claim(tree: Path, tmp_path: Path) -> None:
+    on = _hooks_file(
+        tmp_path,
+        "s.yaml",
+        {"setups": {"setup-x": {}}},
+        {"weigh": {"phase": "pre_task"}},
+    )
+    off = _hooks_file(
+        tmp_path, "subj.yaml", {"subjects": {SUBJ: {}}}, {"weigh": {"enabled": False}}
+    )
+    # enabled and nobody claims it: a warning at load, the run's hook unchecked
+    res = resolved(load_layered(tree, [on]), claims=ClaimSet())
+    assert value(res, "/settings/hooks/weigh/phase") == "pre_task"
+    # a later level switches it off: it needs no claim and uses none
+    res = resolved(load_layered(tree, [on, off]), claims=ClaimSet.build([WEIGH]))
+    assert value(res, "/settings/hooks/weigh/enabled") is False
+    assert "scale-hook" not in res.run.packages
+
+
+def test_an_enabled_hook_is_checked_against_its_claim_when_merged(
+    tree: Path, tmp_path: Path
+) -> None:
+    claims = ClaimSet.build([WEIGH])
+    on = _hooks_file(
+        tmp_path,
+        "s.yaml",
+        {"setups": {"setup-x": {}}},
+        {"weigh": {"phase": "pre_task"}},
+    )
+    with pytest.raises(ConfigError, match=r"hooks\.weigh: scale-hook"):
+        resolved(load_layered(tree, [on]), claims=claims)
+    # the plugin's key from a later level completes the block; phase stays core's
+    target = _hooks_file(
+        tmp_path, "subj.yaml", {"subjects": {SUBJ: {}}}, {"weigh": {"target_g": 1.5}}
+    )
+    res = resolved(load_layered(tree, [on, target]), claims=claims)
+    assert value(res, "/settings/hooks/weigh/target_g") == 1.5
+    assert res.provenance["/settings/hooks/weigh/phase"].level == "setup"
+    wrong = _hooks_file(
+        tmp_path, "w.yaml", {"subjects": {SUBJ: {}}}, {"weigh": {"target_g": "x"}}
+    )
+    with pytest.raises(ConfigError, match=r"hooks\.weigh: scale-hook: target_g"):
+        resolved(load_layered(tree, [on, wrong]), claims=claims)
+
+
+def test_a_hook_switch_is_a_boolean_at_any_level(tree: Path, tmp_path: Path) -> None:
+    bad = _hooks_file(
+        tmp_path, "subj.yaml", {"subjects": {SUBJ: {}}}, {"weigh": {"enabled": "no"}}
+    )
+    with pytest.raises(ConfigError, match=r"hooks\.weigh\.enabled"):
+        load_layered(tree, [bad])
+
+
 # --- layered resolve -------------------------------------------------------------------
 
 
@@ -491,8 +559,23 @@ def test_ts_takes_dotted_settings_paths_and_task_keys(tree: Path) -> None:
     assert value(res, "/settings/tasks/task-a/reward_ul") == 9
     leaf = res.provenance["/settings/tasks/task-a/reward_ul"]
     assert (leaf.origin.origin, leaf.level) == ("cli:--set", "run")
-    with pytest.raises(ConfigError, match="level overrides"):
+    with pytest.raises(ConfigError, match="a set names no level"):
         resolved(load_layered(tree), session(sets=["setup:barcode.bits=3"]))
+
+
+def test_a_request_based_on_a_stale_state_revision_is_refused(
+    tree: Path, tmp_path: Path
+) -> None:
+    from murineshiftwork.config import StaleStateError
+
+    state = {"subjects": {SUBJ: {"state": {"tasks": {"task-a": {"level": 2}}}}}}
+    f = extra(tmp_path, "state.yaml", state)
+    current = resolved(load_layered(tree, [f])).run.state_revision
+    based = resolved(load_layered(tree, [f]), session(state_basis=current))
+    assert based.run.state_revision == current
+    # the tree's state moved on since the requester read it
+    with pytest.raises(StaleStateError, match="fetch the current state"):
+        resolved(load_layered(tree), session(state_basis=current))
 
 
 def test_requires_and_version_come_from_the_package_unless_a_file_sets_them(

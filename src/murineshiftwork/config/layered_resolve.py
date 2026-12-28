@@ -322,9 +322,10 @@ def resolve_layered(
         the essential overrides.
 
     Raises:
-        ConfigError: ``level_overrides`` in the request (an ``-f`` file sets a
-            value at any owner instead), a package task key with a reserved name,
-            or a config version that is not the package's.
+        ConfigError: a package task key with a reserved name, or a config version
+            that is not the package's.
+        StaleStateError: the request's ``state_basis`` is not the revision of the
+            subject's state in force.
         UnknownNameError: an unknown setup, machine, subject, task, procedure,
             mode or preset, or an overlay naming an unknown task or procedure.
         RequirementError: the setup does not fill a required role, or the host's
@@ -341,11 +342,6 @@ def resolve_layered(
             load_reference = file_reference_loader(config.reference_root)
     claims = claims or config.claims
     claims = claim_set(claims) if claims is None else claims
-    if request.level_overrides:
-        raise ConfigError(
-            "level overrides (--set <level>:key=value) are not part of the layered "
-            "model; an -f file sets a value at any owner instead"
-        )
 
     setup_name = request.setup
     setup_cfg = _pick(doc.setups, setup_name, "setup")
@@ -388,6 +384,7 @@ def resolve_layered(
         assert request.task is not None and request.subject is not None
         task = request.task
         subject_cfg = _pick(doc.subjects, request.subject, "subject")
+        request.check_state_basis(subject_cfg.state.revision())
         owners += [("subject", ("subjects", request.subject)), ("run", (RUN,))]
         if known_tasks and task not in known["tasks"]:
             raise UnknownNameError(f"unknown task {task!r}")

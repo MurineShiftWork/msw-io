@@ -340,6 +340,21 @@ def test_run_record_carries_the_essential_overrides(resolved):
     assert json.loads(record.to_json())["schema_version"] == "1.1"
 
 
+def test_run_record_names_the_state_write_target_and_basis(resolved):
+    request = RunRequest.session(
+        "setup-a",
+        "sub_m0000001_001",
+        "sequence",
+        run_id=SESSION_UUID,
+        state_basis="a" * 64,
+    )
+    record = RunRecord(request=request, resolved=resolved, state_write="return")
+    back = RunRecord.from_json(record.to_json())
+    assert (back.state_write, back.request.state_basis) == ("return", "a" * 64)
+    with pytest.raises(ValidationError, match="state_write"):
+        RunRecord(request=request, resolved=resolved, state_write="disk")
+
+
 def test_run_record_refuses_another_run(resolved):
     request = RunRequest.check_run("setup-a", run_id=str(uuid.uuid4()))
     with pytest.raises(ValidationError, match="run_id"):

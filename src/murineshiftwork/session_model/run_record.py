@@ -46,6 +46,11 @@ class RunRecord(VersionedFile):
     overrides: list[Override] = Field(default_factory=list)
     """Essential parameters whose value replaced one written in a config file or on
     the command line (``Resolution.overrides``); since 1.1."""
+    state_write: Literal["tree", "return"] | None = None
+    """Where the run's state updates go: ``tree`` (the config tree's ``state/``,
+    under its lock) or ``return`` (nothing on disk; the run's result carries the
+    updated state document and its revision). ``None`` for a run with no subject
+    state (a procedure, a check); since 1.1."""
 
     @model_validator(mode="after")
     def _same_run(self) -> Self:

@@ -172,7 +172,7 @@ def deep_merge(
             if not v:
                 continue
             # an empty mapping is a leaf of its own, replaced by what merges into it
-            replaced = [] if dst[key] else _take(dst[key], p, provenance, history)
+            replaced = [] if dst[key] else take_leaves(dst[key], p, provenance, history)
             deep_merge(
                 dst[key],
                 v,
@@ -183,9 +183,9 @@ def deep_merge(
                 history=history,
                 events=events,
             )
-            _attach(replaced, dst[key], p, history)
+            attach_replaced(replaced, dst[key], p, history)
             continue
-        replaced = _take(dst[key], p, provenance, history) if key in dst else []
+        replaced = take_leaves(dst[key], p, provenance, history) if key in dst else []
         if events is not None:
             for marker in _markers(v, p):
                 events.append(MergeEvent(marker, _label(label, marker), "inherit"))
@@ -194,7 +194,7 @@ def deep_merge(
             provenance[leaf] = _label(label, leaf)
             if events is not None:
                 events.append(MergeEvent(leaf, provenance[leaf], "set", value))
-        _attach(replaced, dst[key], p, history)
+        attach_replaced(replaced, dst[key], p, history)
 
 
 def _markers(value: Any, path: KeyPath) -> Iterator[KeyPath]:
@@ -211,7 +211,7 @@ def _label(label: L | Callable[[KeyPath], L], path: KeyPath) -> L:
     return label(path) if callable(label) else label
 
 
-def _take(
+def take_leaves(
     old: Any,
     path: KeyPath,
     provenance: dict[KeyPath, L],
@@ -230,7 +230,7 @@ def _take(
     return taken
 
 
-def _attach(
+def attach_replaced(
     replaced: list[Replaced[L]],
     new: Any,
     path: KeyPath,

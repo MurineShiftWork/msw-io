@@ -49,3 +49,7 @@ class UnresolvedReferenceError(ConfigError):
 
 class ContentHashError(ConfigError):
     """A resolved run's content hash does not match its payload."""
+
+
+class StaleStateError(ConfigError):
+    """A request is based on a subject state revision that is no longer in force."""

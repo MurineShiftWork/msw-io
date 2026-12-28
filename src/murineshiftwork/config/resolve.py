@@ -28,8 +28,7 @@ Order of work:
    - procedure: package defaults < machine < setup < procedure < preset < run;
    - check: machine < setup < run.
 
-   A request's ``level_overrides`` merge right after the config of their level. At
-   every level only the running task's ``tasks.<task>`` block, or the running
+   At every level only the running task's ``tasks.<task>`` block, or the running
    procedure's ``procedures.<name>`` block, is kept; one task's or procedure's
    settings never reach another run. ``null`` is a value; the inherit marker keeps
    the level below. A procedure's own settings (``procedures.<p>.settings``, its
@@ -236,8 +235,7 @@ def resolve(
         config: the config, either as loaded (with sources, root and source)
             or as a bare document (provenance then has levels and keys but no
             files).
-        request: what to run; its ``level_overrides`` and ``overrides`` are
-            merged at their levels.
+        request: what to run; its ``overrides`` are merged at the run level.
         package_defaults: the lowest level. For a session, the task package's
             settings (the settings envelope); for a procedure, the procedure's
             own flat settings. A check has none.
@@ -317,6 +315,7 @@ def resolve(
         assert request.task is not None and request.subject is not None
         task = request.task
         subject_cfg = _pick(doc.subjects, request.subject, "subject")
+        request.check_state_basis(subject_cfg.state.revision())
         if known_tasks and task not in known["tasks"]:
             raise UnknownNameError(f"unknown task {task!r}")
         known["tasks"].add(task)
@@ -406,9 +405,6 @@ def resolve(
     else:
         levels = [machine_level, setup_level]
     levels.append(_Block("run", "request", request.overrides, ("overrides",)))
-    for level, block in request.level_overrides.items():
-        at = max(i for i, b in enumerate(levels) if b.level == level) + 1
-        levels.insert(at, _Block(level, "request", block, ("level_overrides", level)))
     # config levels were checked when the document loaded; a run's values here
     for block in levels:
         if block.kind == "request" and block.settings:

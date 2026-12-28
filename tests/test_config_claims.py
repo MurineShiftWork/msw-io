@@ -147,15 +147,22 @@ def test_file_field_is_inlined_only_with_the_claimant_installed():
     assert any("cams-1.groups.0.settings" in w.where for w in bare.warnings)
 
 
-def test_merged_hook_block_is_checked_without_core_keys():
+def test_merged_hook_block_is_checked_without_core_keys(tmp_path):
     from murineshiftwork.config import resolve
 
     weigh = SectionClaim("settings.hooks.weigh_subject", Weigh, owner="scale-hook")
-    config = load_config(TREE, claims=ClaimSet.build([RCE_CLAIM, weigh]))
+    claims = ClaimSet.build([RCE_CLAIM, weigh])
+    config = load_config(TREE, claims=claims)
     with pytest.raises(ConfigError, match=r"hooks\.weigh_subject: scale-hook"):
         resolve(config, request("setup-c", S2, PS))
-    req = request("setup-c", S2, PS, sets=["setup:hooks.weigh_subject.target_g=1.0"])
-    run = resolve(config, req).run
+    target = tmp_path / "target.yaml"
+    target.write_text(
+        "schema_version: 3\nsetups:\n  setup-c:\n    settings:\n"
+        "      hooks: {weigh_subject: {target_g: 1.0}}\n",
+        encoding="utf-8",
+    )
+    config = load_config(TREE, [target], claims=claims)
+    run = resolve(config, request("setup-c", S2, PS)).run
     assert run.settings["hooks"]["weigh_subject"] == {
         "phase": "post_task",
         "target_g": 1.0,
