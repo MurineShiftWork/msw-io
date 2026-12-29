@@ -257,7 +257,7 @@ class RunRequest(_Frozen):
         if self.state_basis is not None and self.state_basis != revision:
             raise StaleStateError(
                 f"subject {self.subject!r}: the request is based on state revision "
-                f"{self.state_basis[:12]}, the state in force is {revision[:12]}; "
+                f"{self.state_basis}, the state in force is {revision}; "
                 "fetch the current state and submit the run again"
             )
 
