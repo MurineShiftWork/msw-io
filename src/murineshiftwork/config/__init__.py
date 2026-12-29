@@ -6,7 +6,7 @@ Typical use::
 
     config = load_config("path/to/config", source=RunSource(revision="<commit>"))
     request = RunRequest.session(
-        "a", "abc002_m0002", "task-a", sets=["setup:barcode.bits=20"]
+        "a", "abc002_m0002", "task-a", sets=["barcode.bits=20"]
     )
     run, provenance = resolve(config, request, package_defaults=defaults)
     payload = run.to_json()  # send to the executing host
@@ -34,6 +34,7 @@ from murineshiftwork.config.errors import (
     PayloadVersionError,
     RequirementError,
     SchemaVersionError,
+    StaleStateError,
     UnknownNameError,
     UnresolvedReferenceError,
 )
@@ -73,19 +74,19 @@ from murineshiftwork.config.models import (
     state_revision,
 )
 from murineshiftwork.config.provenance import (
+    ESSENTIAL_PARAMETERS,
     LeafProvenance,
     OriginKind,
+    Override,
     Provenance,
     Resolution,
     ValueOrigin,
     payload_leaves,
 )
 from murineshiftwork.config.request import (
-    OVERRIDE_LEVELS,
     ContainerRef,
     FileRef,
     GroupRef,
-    OverrideLevel,
     RunKind,
     RunRequest,
     new_run_id,
@@ -115,7 +116,6 @@ from murineshiftwork.config.strict_yaml import load_yaml
 
 __all__ = [
     "DEVICE_TYPES",
-    "OVERRIDE_LEVELS",
     "HASH_SCOPE",
     "INHERIT",
     "KNOWN_FEATURES",
@@ -168,6 +168,7 @@ __all__ = [
     "SubjectState",
     "Task",
     "TaskRef",
+    "StaleStateError",
     "UnknownNameError",
     "UnresolvedReferenceError",
     "Valve",
@@ -183,10 +184,11 @@ __all__ = [
     "state_revision",
     "payload_leaves",
     "parse_set",
+    "ESSENTIAL_PARAMETERS",
+    "Override",
     "FileRef",
     "LeafProvenance",
     "OriginKind",
-    "OverrideLevel",
     "Procedure",
     "ProcedureRef",
     "Provenance",

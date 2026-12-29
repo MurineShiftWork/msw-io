@@ -136,12 +136,6 @@ def test_run_values_are_checked_at_resolve(config):
                 overrides={"calibration_policy": {"stale_days": 9}},
             ),
         )
-    with pytest.raises(ConfigError, match=r"'subject'"):
-        resolve(
-            config, request("setup-a", S1, "task_a", sets=["subject:barcode.bits=8"])
-        )
-    # a level that may set the key
-    run = resolve(
-        config, request("setup-a", S1, "task_a", sets=["setup:barcode.bits=8"])
-    ).run
+    # a key the run level may set
+    run = resolve(config, request("setup-a", S1, "task_a", sets=["barcode.bits=8"])).run
     assert run.settings["barcode"]["bits"] == 8

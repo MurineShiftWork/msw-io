@@ -10,13 +10,14 @@ device checks share dispatch, ids and records. The same class is the ``request``
   idempotency key (a repeated dispatch with the same id names the same run, never
   a second one) and, for a session, it is the session's ``session_uuid``.
 - ``overrides``: settings for this run only, the highest level (``--set key=value``).
-- ``level_overrides``: settings for this run at a named level
-  (``--set setup:key=value``). They merge on top of that level's config, so a higher
-  level still wins over them: a setup-level override is beaten by the subject's value.
+  A value at a lower level (a setup's, a subject's) comes from an ``-f`` file, which
+  may hold any owner; a request names no level.
+- ``state_basis``: the ``state_revision`` of the subject's state the requester based
+  the run on. A resolve whose state in force has another revision refuses the run,
+  so a run never starts from state the requester did not see.
 - ``sets`` and ``files``: the ``--set`` strings and ``-f`` files as given, recorded so
   that ``run.json`` shows what was typed. They are a record only: the resolver reads
-  ``overrides`` and ``level_overrides``, and ``-f`` files are already merged into the
-  config it receives.
+  ``overrides``, and ``-f`` files are already merged into the config it receives.
 - ``container``, ``parent_run_id`` and ``group`` are placeholders: a run that is
   part of a host session, a run started by another run, and runs dispatched
   together. One run is one subject in one box; nothing reads these yet.
@@ -29,28 +30,19 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Iterable, Mapping
-from typing import Annotated, Any, Final, Literal, get_args
+from typing import Annotated, Any, Literal
 
 from pydantic import AfterValidator, Field, model_validator
 
 from murineshiftwork.components.base import Component
-from murineshiftwork.config.errors import ConfigError
+from murineshiftwork.config.errors import ConfigError, StaleStateError
 from murineshiftwork.config.frozen import freeze, thaw
 from murineshiftwork.config.models import Settings
+from murineshiftwork.config.settings import SettingsEnvelope
 from murineshiftwork.config.strict_yaml import load_yaml
 
 RunKind = Literal["session", "procedure", "check"]
 """The kinds of run."""
-
-OverrideLevel = Literal["machine", "setup", "task", "subject"]
-"""Levels a request can set values at, besides the run level itself."""
-
-OVERRIDE_LEVELS: Final[dict[str, tuple[str, ...]]] = {
-    "session": get_args(OverrideLevel),
-    "procedure": ("machine", "setup"),
-    "check": ("machine", "setup"),
-}
-"""The levels a request of each kind may set values at."""
 
 
 def _run_id(value: str) -> str:
@@ -114,7 +106,9 @@ class RunRequest(_Frozen):
         checks: the checks a check run asks for; empty for every check that
             applies to the setup's roles.
         overrides: settings at the run level, the highest.
-        level_overrides: settings at a named level, for this run only.
+        state_basis: the subject's ``state_revision`` the requester based the run
+            on; a session only. The resolve refuses the run when the state in
+            force has another revision.
         sets: the ``--set`` strings as given (record only).
         files: the ``-f`` files as given, with their content hashes (record only).
         container: placeholder, see the module docstring.
@@ -132,9 +126,7 @@ class RunRequest(_Frozen):
     preset: str | None = None
     checks: tuple[str, ...] = ()
     overrides: FrozenSettings = Field(default_factory=dict)
-    level_overrides: Annotated[
-        dict[OverrideLevel, Settings], AfterValidator(freeze)
-    ] = Field(default_factory=dict)
+    state_basis: str | None = None
     sets: tuple[str, ...] = ()
     files: tuple[FileRef, ...] = ()
     container: ContainerRef | None = None
@@ -155,13 +147,8 @@ class RunRequest(_Frozen):
             _refuse_set(self.kind, {**session_only, "checks": self.checks})
         else:
             _refuse_set(self.kind, {**session_only, **procedure_only})
-        allowed = OVERRIDE_LEVELS[self.kind]
-        refused = sorted(set(self.level_overrides) - set(allowed))
-        if refused:
-            raise ValueError(
-                f"a {self.kind} request cannot set values at levels {refused}; "
-                f"allowed: {list(allowed)}"
-            )
+        if self.kind != "session" and self.state_basis is not None:
+            raise ValueError(f"a {self.kind} request has no subject state to base on")
         return self
 
     @classmethod
@@ -239,58 +226,80 @@ class RunRequest(_Frozen):
     def with_sets(self, sets: Iterable[str]) -> RunRequest:
         """Return a copy with ``--set`` strings applied and recorded in ``sets``.
 
-        Each string is ``[level:]dotted.key=value`` (:func:`parse_set`). Later
-        strings win over earlier ones and over ``overrides``.
+        Each string is ``dotted.key=value`` (:func:`parse_set`), the key a
+        settings path (``barcode.bit_duration_s``); a key whose first part is not a
+        settings key belongs to the run's task or procedure (``reward.amount`` is
+        ``tasks.<task>.reward.amount``). Later strings win over earlier ones and
+        over ``overrides``.
 
         Raises:
-            ConfigError: for a malformed string.
-            pydantic.ValidationError: for a level this kind of run cannot set,
-                or settings that break the settings rules.
+            ConfigError: for a malformed string, or one naming a level.
+            pydantic.ValidationError: for settings that break the settings rules.
         """
         sets = tuple(sets)
         if not sets:
             return self
         run_level = thaw(self.overrides)
-        by_level = thaw(self.level_overrides)
         for text in sets:
-            level, path, value = parse_set(text)
-            target = run_level if level is None else by_level.setdefault(level, {})
-            _put(target, path, value)
+            path, value = parse_set(text)
+            _put(run_level, self._settings_path(path), value)
         data = thaw(self.model_dump())
-        data.update(
-            overrides=run_level, level_overrides=by_level, sets=self.sets + sets
-        )
+        data.update(overrides=run_level, sets=self.sets + sets)
         return type(self).model_validate(data)
 
+    def check_state_basis(self, revision: str) -> None:
+        """Refuse the run when the requester based it on another state revision.
 
-def parse_set(text: str) -> tuple[OverrideLevel | None, tuple[str, ...], Any]:
-    """Parse one ``--set`` string into ``(level, key path, value)``.
+        Raises:
+            StaleStateError: ``state_basis`` is set and is not ``revision``, the
+                revision of the subject's state in force.
+        """
+        if self.state_basis is not None and self.state_basis != revision:
+            raise StaleStateError(
+                f"subject {self.subject!r}: the request is based on state revision "
+                f"{self.state_basis}, the state in force is {revision}; "
+                "fetch the current state and submit the run again"
+            )
 
-    The form is ``[level:]dotted.key=value``. ``level`` is one of
-    :data:`OverrideLevel` (``None`` for the run level). The value is read as one
-    strict YAML scalar or flow collection (``0.1``, ``true``, ``[1, 3]``,
+    def _settings_path(self, path: tuple[str, ...]) -> tuple[str, ...]:
+        """The settings path of a ``--set`` key: a key that is not a settings key
+        (``reward.amount``) is the run's task's (``tasks.<task>.reward.amount``) or
+        procedure's own key, as in a task's settings block."""
+        if path[0] in SettingsEnvelope.model_fields:
+            return path
+        if self.task is not None:
+            return ("tasks", self.task, *path)
+        if self.procedure is not None:
+            return ("procedures", self.procedure, *path)
+        return path
+
+
+def parse_set(text: str) -> tuple[tuple[str, ...], Any]:
+    """Parse one ``--set`` string into ``(key path, value)``.
+
+    The form is ``dotted.key=value``, a value at the run level. The value is read as
+    one strict YAML scalar or flow collection (``0.1``, ``true``, ``[1, 3]``,
     ``{a: 1}``); an empty value is ``null``; quote it to keep a string.
 
     Raises:
         ConfigError: when there is no ``=``, the key is empty or has an empty
-            part, the level is unknown, or the value is not strict YAML.
+            part, the key names a level (``setup:key``: an ``-f`` file sets a
+            value at any owner instead), or the value is not strict YAML.
     """
     key, sep, raw = text.partition("=")
     if not sep:
-        raise ConfigError(f"--set {text!r}: expected [level:]key=value")
-    level: str | None = None
+        raise ConfigError(f"--set {text!r}: expected key=value")
     if ":" in key:
-        level, _, key = key.partition(":")
-        if level not in get_args(OverrideLevel):
-            raise ConfigError(
-                f"--set {text!r}: unknown level {level!r}; "
-                f"levels: {list(get_args(OverrideLevel))}"
-            )
+        level = key.partition(":")[0]
+        raise ConfigError(
+            f"--set {text!r}: a set names no level ({level!r}); it is a value of "
+            "this run, and an -f file sets a value at any owner"
+        )
     path = tuple(key.split("."))
     if not key or not all(path):
         raise ConfigError(f"--set {text!r}: key {key!r} has an empty part")
     value = load_yaml(raw, f"--set {key}")
-    return level, path, value  # type: ignore[return-value]
+    return path, value
 
 
 def _put(target: dict[str, Any], path: tuple[str, ...], value: Any) -> None:

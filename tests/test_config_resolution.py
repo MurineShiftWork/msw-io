@@ -49,49 +49,51 @@ def config():
 @pytest.mark.parametrize(
     ("text", "parsed"),
     [
-        ("barcode.bits=20", (None, ("barcode", "bits"), 20)),
-        (
-            "setup:barcode.bit_duration_s=0.1",
-            ("setup", ("barcode", "bit_duration_s"), 0.1),
-        ),
-        ("tasks.t.ports=[1, 3]", (None, ("tasks", "t", "ports"), [1, 3])),
-        ("subject:x='on'", ("subject", ("x",), "on")),
-        ("x=", (None, ("x",), None)),
-        ("x=a=b", (None, ("x",), "a=b")),
+        ("barcode.bits=20", (("barcode", "bits"), 20)),
+        ("tasks.t.ports=[1, 3]", (("tasks", "t", "ports"), [1, 3])),
+        ("x='on'", (("x",), "on")),
+        ("x=", (("x",), None)),
+        ("x=a=b", (("x",), "a=b")),
     ],
 )
 def test_parse_set(text, parsed):
     assert parse_set(text) == parsed
 
 
-@pytest.mark.parametrize("text", ["novalue", "=1", "a..b=1", "nolevel:x=1", "x=on"])
+@pytest.mark.parametrize(
+    "text", ["novalue", "=1", "a..b=1", "setup:x=1", "subject:x=1", "x=on"]
+)
 def test_parse_set_refuses(text):
     with pytest.raises(ConfigError):
         parse_set(text)
 
 
-def test_sets_fill_overrides_by_level_and_are_recorded():
+def test_sets_fill_run_overrides_and_are_recorded():
     req = RunRequest.session(
         "setup-a",
         S1,
         "task_a",
         overrides={"barcode": {"bits": 10}},
-        sets=[
-            "barcode.bits=12",
-            "setup:barcode.bits=30",
-            "task:sound.reward.enabled=true",
-        ],
+        sets=["barcode.bits=12", "sound.reward.enabled=true"],
     )
-    assert req.overrides == {"barcode": {"bits": 12}}
-    assert req.level_overrides == {
-        "setup": {"barcode": {"bits": 30}},
-        "task": {"sound": {"reward": {"enabled": True}}},
+    assert req.overrides == {
+        "barcode": {"bits": 12},
+        "sound": {"reward": {"enabled": True}},
     }
-    assert req.sets == (
-        "barcode.bits=12",
-        "setup:barcode.bits=30",
-        "task:sound.reward.enabled=true",
-    )
+    assert req.sets == ("barcode.bits=12", "sound.reward.enabled=true")
+
+
+def test_a_request_based_on_another_state_revision_is_refused(config):
+    from murineshiftwork.config import StaleStateError
+
+    run = resolution_of(config, "setup-a", S1, "task_a").run
+    based = request("setup-a", S1, "task_a", state_basis=run.state_revision)
+    assert resolve(config, based).run.state_revision == run.state_revision
+    stale = request("setup-a", S1, "task_a", state_basis="0" * 64)
+    with pytest.raises(StaleStateError, match="based on state revision 000000000000"):
+        resolve(config, stale)
+    with pytest.raises(ValidationError, match="no subject state"):
+        RunRequest.check_run("setup-a", run_id=RUN_ID, state_basis="0" * 64)
 
 
 @pytest.mark.parametrize(
@@ -104,62 +106,11 @@ def test_sets_fill_overrides_by_level_and_are_recorded():
             {"kind": "procedure", "setup": "s", "procedure": "p", "checks": ["x"]},
             "does not take",
         ),
-        (
-            {
-                "kind": "check",
-                "setup": "s",
-                "level_overrides": {"subject": {"barcode": {"bits": 1}}},
-            },
-            "cannot set values at levels",
-        ),
     ],
 )
 def test_request_fields_follow_the_kind(kwargs, match):
     with pytest.raises(ValidationError, match=match):
         RunRequest(run_id=RUN_ID, **kwargs)
-
-
-# --- per-level overrides ---------------------------------------------------------------
-
-
-def test_level_override_sits_at_its_level(config):
-    run, prov = resolution_of(
-        config,
-        "setup-a",
-        S1,
-        "task_a",
-        sets=["setup:sound.reward.amplitude=0.5", "setup:barcode.bits=24"],
-    )
-    levels = settings_levels(run, prov)
-    # The subject still wins over a setup-level value; the defaults do not.
-    assert levels["/sound/reward/amplitude"] == (0.1, "subject")
-    assert levels["/barcode/bits"] == (24, "setup")
-    origin = prov["/settings/barcode/bits"].origin
-    assert (origin.kind, origin.level, origin.key) == (
-        "request",
-        "setup",
-        "/level_overrides/setup/barcode/bits",
-    )
-    beaten = prov["/settings/sound/reward/amplitude"].overrode
-    assert [(o.kind, o.level, o.value) for o in beaten] == [
-        ("config", "task", 0.15),
-        ("request", "setup", 0.5),
-        ("package", "defaults", 0.15),
-    ]
-
-
-def test_run_level_beats_everything(config):
-    run, prov = resolution_of(
-        config, "setup-a", S1, "task_a", sets=["sound.reward.amplitude=0.7"]
-    )
-    assert run.settings["sound"]["reward"]["amplitude"] == 0.7
-    leaf = prov["/settings/sound/reward/amplitude"]
-    assert (leaf.origin.kind, leaf.level, leaf.origin.key) == (
-        "request",
-        "run",
-        "/overrides/sound/reward/amplitude",
-    )
-    assert [o.level for o in leaf.overrode] == ["subject", "task", "defaults"]
 
 
 # --- procedures and checks -------------------------------------------------------------
@@ -251,7 +202,7 @@ def test_check_resolves_the_setup_entities_and_shared_settings(config):
     req = RunRequest.check_run(
         "setup-c",
         ["bpod", "cameras"],
-        sets=["setup:cameras.failure=raise"],
+        sets=["cameras.failure=raise"],
         run_id=RUN_ID,
     )
     run, prov = resolve(config, req)
@@ -301,7 +252,7 @@ def test_record_names_origin_key_and_line(config):
         "setup-a",
         S1,
         "task_a",
-        sets=["setup:barcode.bits=24"],
+        sets=["barcode.bits=24"],
         package="task-package",
     )
     src = run.provenance["/settings/sound/reward/amplitude"]
@@ -318,7 +269,7 @@ def test_record_names_origin_key_and_line(config):
         None,
     )
     cli = run.provenance["/settings/barcode/bits"]
-    assert (cli.level, cli.origin) == ("setup", "cli:--set")
+    assert (cli.level, cli.origin) == ("run", "cli:--set")
     state = run.provenance["/state/curriculum/level"]
     assert (state.level, state.file) == ("state", f"subjects/{S1}.yaml")
     assert prov["/settings/barcode/bits"].overrode[0].origin == (

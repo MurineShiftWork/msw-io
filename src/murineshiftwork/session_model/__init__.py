@@ -3,12 +3,12 @@
 | File | Model | Class | Written |
 |---|---|---|---|
 | ``<base>.msw.session.yaml`` | ``msw.session`` 3.0 | ``Session`` | at start, replaced at end |
-| ``<base>.msw.run.json`` | ``msw.run`` 1.0 | ``RunRecord`` | once, before the first trial |
+| ``<base>.msw.run.json`` | ``msw.run`` 1.1 | ``RunRecord`` | once, before the first trial |
 | ``<base>.msw.bound.json`` | ``msw.bound_run`` 1.0 | ``BoundRecord`` | once, after bind |
 | ``<base>.msw.trials.jsonl`` | ``msw.trials`` 2.0 | ``TrialsHeader`` + ``Trial`` | header, then one line per row, appended |
 | ``<base>.msw.state.jsonl`` | ``msw.state_updates`` 1.0 | ``StateUpdate`` | one line per update, appended |
 
-A run returns a ``RunResult`` (``msw.run_result`` 1.0), the same envelope for every
+A run returns a ``RunResult`` (``msw.run_result`` 1.1), the same envelope for every
 kind of run and wherever it ran.
 
 Every file declares ``model`` and ``schema_version`` (``major.minor``) and its class is
@@ -50,6 +50,7 @@ from murineshiftwork.session_model.session import (
 from murineshiftwork.session_model.state import (
     STATE_TARGET_KINDS,
     NotApplied,
+    ReturnedState,
     StateApply,
     StateConflict,
     StateTarget,
@@ -69,6 +70,7 @@ from murineshiftwork.session_model.trial import (
 __all__ = [
     "STATE_CONFLICT",
     "NotApplied",
+    "ReturnedState",
     "RunMessage",
     "RunResult",
     "StateApply",

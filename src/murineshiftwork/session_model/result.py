@@ -14,7 +14,9 @@ either way, so a caller never branches on where the run happened.
   ``log``) to where that output was written: a path for the files connector, a URL
   or a record id for another.
 - ``state_updates`` are the run's updates in order; ``state_apply`` is what applying
-  them to the config store did, when that has happened.
+  them to the config store did, when that has happened. A run whose state is not
+  written on disk (``state_write: return``) carries the updated state document and
+  its revision in ``returned_state`` (since 1.1).
 """
 
 from __future__ import annotations
@@ -30,7 +32,7 @@ from murineshiftwork.session_model.base import (
     VersionedFile,
     loads_strict,
 )
-from murineshiftwork.session_model.state import StateApply, StateUpdate
+from murineshiftwork.session_model.state import ReturnedState, StateApply, StateUpdate
 
 STATE_CONFLICT = "state_conflict"
 """Warning code of a state conflict; ``data`` holds the conflict."""
@@ -59,11 +61,13 @@ class RunResult(VersionedFile):
         outputs: role to where that output was written.
         state_updates: the run's state updates, in ``seq`` order.
         state_apply: what applying them did, once applied.
+        returned_state: the updated state document and its revision, when the
+            run returns its state instead of writing it.
         data: kind-specific results (check results, procedure measurements).
     """
 
     model: Literal["msw.run_result"] = "msw.run_result"
-    schema_version: str = "1.0"
+    schema_version: str = "1.1"
     run_id: UuidStr
     kind: Literal["session", "procedure", "check"]
     status: Status
@@ -76,6 +80,7 @@ class RunResult(VersionedFile):
     outputs: dict[str, str] = Field(default_factory=dict)
     state_updates: list[StateUpdate] = Field(default_factory=list)
     state_apply: StateApply | None = None
+    returned_state: ReturnedState | None = None
     data: dict[str, Any] = Field(default_factory=dict)
 
     @model_validator(mode="before")

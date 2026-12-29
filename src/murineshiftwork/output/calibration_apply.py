@@ -93,7 +93,7 @@ def apply_box_calibrations(
                 NotApplied(update_uuid=update.update_uuid, reason="already applied")
             )
             continue
-        if stored is not None and stored != update.before:
+        if stored is not None and not _same(stored, update.before):
             newer = _measured(value) >= _measured(stored)
             conflicts.append(
                 StateConflict(
@@ -117,6 +117,24 @@ def apply_box_calibrations(
         applied.append(update.update_uuid)
     return AppliedCalibrations(
         new, StateApply(applied=applied, conflicts=conflicts, not_applied=not_applied)
+    )
+
+
+def _same(stored: Mapping[str, Any], before: Any) -> bool:
+    """Whether the stored calibration is the one the run started from, compared
+    as calibrations: the stored one carries the model's defaults (``fit.model``)
+    that the run's bound view may leave out."""
+    if before is None:
+        return False
+    try:
+        return _canonical(stored) == _canonical(before)
+    except ValueError:
+        return stored == before
+
+
+def _canonical(calibration: Any) -> Any:
+    return ValveCalibration.model_validate(calibration).model_dump(
+        mode="json", exclude_none=True
     )
 
 

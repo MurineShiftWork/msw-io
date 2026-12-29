@@ -541,7 +541,7 @@ SERVICE_HOST_KEYS: Final = frozenset({"url", "token"})
 executing host, written in the host file, never in the config."""
 
 
-def _endpoint_keys(value: Any, path: str) -> Iterator[str]:
+def endpoint_keys(value: Any, path: str) -> Iterator[str]:
     """Yield the path of every endpoint key or secret reference inside ``value``."""
     if isinstance(value, dict):
         if set(value) == {"secret"}:
@@ -552,10 +552,10 @@ def _endpoint_keys(value: Any, path: str) -> Iterator[str]:
             if key in SERVICE_HOST_KEYS:
                 yield here
             else:
-                yield from _endpoint_keys(item, here)
+                yield from endpoint_keys(item, here)
     elif isinstance(value, list):
         for i, item in enumerate(value):
-            yield from _endpoint_keys(item, f"{path}.{i}")
+            yield from endpoint_keys(item, f"{path}.{i}")
 
 
 class ConfigDocument(_Strict):
@@ -605,7 +605,7 @@ class ConfigDocument(_Strict):
             "(~/.msw-machine.yaml) or --host-set, not the config"
             for m_name, machine in self.machines.items()
             for s_name, service in machine.services.items()
-            for where in _endpoint_keys(service, f"machines.{m_name}.services.{s_name}")
+            for where in endpoint_keys(service, f"machines.{m_name}.services.{s_name}")
         ]
         if problems:
             raise ValueError("; ".join(problems))

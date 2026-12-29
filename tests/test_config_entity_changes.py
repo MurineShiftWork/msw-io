@@ -233,19 +233,16 @@ def test_state_may_not_hold_settings(tree):
 # --- --set at levels ----------------------------------------------------------------
 
 
-@pytest.mark.parametrize("level", ["mode", "defaults", "state", "run"])
-def test_set_refuses_levels_it_cannot_target(level):
-    with pytest.raises(ConfigError, match="unknown level"):
+@pytest.mark.parametrize("level", ["setup", "subject", "mode", "run"])
+def test_a_set_names_no_level(level):
+    with pytest.raises(ConfigError, match="a set names no level"):
         parse_set(f"{level}:barcode.bits=7")
 
 
-def test_a_level_set_is_beaten_by_a_higher_level(tree):
-    run, provenance = _run(tree, sets=["setup:cameras.record.video=false"])
-    # task_b's task level sets video: true, above the setup
-    assert run.settings["cameras"]["record"]["video"] is True
-    assert provenance["/settings/cameras/record/video"].origin.level == "task"
-    run, _ = _run(tree, sets=["cameras.record.video=false"])
+def test_a_set_is_the_run_level(tree):
+    run, provenance = _run(tree, sets=["cameras.record.video=false"])
     assert run.settings["cameras"]["record"]["video"] is False
+    assert provenance["/settings/cameras/record/video"].origin.level == "run"
 
 
 @pytest.mark.parametrize(

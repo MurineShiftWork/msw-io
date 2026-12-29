@@ -35,10 +35,11 @@ marker that kept nothing, an inherit marker that cleared an earlier value).
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+import hashlib
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from msw_plugin_api.sections import ClaimSet
 from pydantic import ValidationError
@@ -157,6 +158,7 @@ def merge_fragments(
     source: RunSource | None = None,
     lines: Mapping[str, Mapping[KeyPath, int]] | None = None,
     claims: ClaimSet | None = None,
+    exclusive: bool = False,
 ) -> LoadedConfig:
     """Merge already-parsed fragments in order, the last one winning per key path.
 
@@ -167,17 +169,22 @@ def merge_fragments(
         source: where the fragments came from, recorded on the result.
         claims: claims to check plugin sections with; the installed plugins'
             plus core's when not given (:func:`~murineshiftwork.config.claims.claim_set`).
+        exclusive: refuse a key path that two tree files define
+            (:func:`check_exclusive`); ``state/`` and ``-f`` files are exempt.
 
     Raises:
         SchemaVersionError: when any fragment is not schema version 3; nothing is
             merged in that case.
         ConfigError: for a fragment that is not a mapping, has unknown sections,
-            or holds a value with no JSON form.
+            holds a value with no JSON form, or (``exclusive``) defines a key path
+            another tree file defines.
         ConfigValidationError: when the merged document does not validate, or a
             claimed section fails its claimant or two claimants overlap on it;
             the message names the file of each offending value.
     """
     checked = [(label, check_fragment(frag, label)) for label, frag in fragments]
+    if exclusive:
+        check_exclusive(checked, lines, source.id if source else None)
     raw: dict[str, Any] = {}
     sources: dict[KeyPath, str] = {}
     history: History[str] = {}
@@ -348,6 +355,122 @@ def setup_findings(raw: Mapping[str, Any]) -> list[ClaimFinding]:
     return out
 
 
+FragmentKind = Literal["tree", "state", "cli"]
+
+
+def fragment_kind(label: str, source_id: str | None = None) -> FragmentKind:
+    """Return what a fragment is by its label: a hand-written tree file, an
+    msw-written ``state/`` file, or a ``-f`` file of the run."""
+    if label.startswith("cli:-f["):
+        return "cli"
+    bare = label.removeprefix(f"{source_id}:") if source_id else label
+    return "state" if bare.startswith("state/") else "tree"
+
+
+def defined_paths(value: Any, path: KeyPath = ()) -> Iterator[KeyPath]:
+    """Yield the key paths a fragment defines: every leaf, an empty mapping
+    excepted (it sets nothing)."""
+    if isinstance(value, Mapping):
+        for key, sub in value.items():
+            yield from defined_paths(sub, (*path, str(key)))
+    else:
+        yield path
+
+
+def check_exclusive(
+    fragments: Sequence[tuple[str, Any]],
+    lines: Mapping[str, Mapping[KeyPath, int]] | None = None,
+    source_id: str | None = None,
+) -> None:
+    """Refuse a key path that two tree files define.
+
+    Two paths collide when they are equal or one lies below the other (a scalar
+    in one file, a mapping in another). Tree files are checked against each other
+    and ``state/`` files against each other; a ``state/`` file is applied over the
+    hand-written values and ``-f`` files over everything, so neither is checked
+    against the tree.
+
+    Raises:
+        ConfigError: naming each colliding path with both files and lines.
+    """
+    groups: dict[str, tuple[dict[KeyPath, str], dict[KeyPath, str]]] = {}
+    problems: list[str] = []
+
+    def where(label: str, path: KeyPath) -> str:
+        by_path = (lines or {}).get(label) or {}
+        for n in range(len(path), 0, -1):
+            if path[:n] in by_path:
+                return f"{label}:{by_path[path[:n]]}"
+        return label
+
+    for label, body in fragments:
+        kind = fragment_kind(label, source_id)
+        if kind == "cli":
+            continue
+        leaves, prefixes = groups.setdefault(kind, ({}, {}))
+        mine: list[KeyPath] = list(defined_paths(body))
+        for path in mine:
+            other_path: KeyPath | None = None
+            if path in leaves or path in prefixes:
+                other_path = path
+            else:
+                other_path = next(
+                    (path[:n] for n in range(1, len(path)) if path[:n] in leaves),
+                    None,
+                )
+            if other_path is not None:
+                other = leaves.get(other_path) or prefixes[other_path]
+                if other != label:
+                    problems.append(
+                        f"{'.'.join(path)}: defined in {where(other, path)} and "
+                        f"{where(label, path)}"
+                    )
+        for path in mine:
+            leaves.setdefault(path, label)
+            for n in range(1, len(path)):
+                prefixes.setdefault(path[:n], label)
+    if problems:
+        shown = problems[:20]
+        more = f"\n  ... and {len(problems) - 20} more" if len(problems) > 20 else ""
+        raise ConfigError(
+            f"{len(problems)} key paths are defined in two tree files; each path "
+            "belongs in one file:\n  " + "\n  ".join(shown) + more
+        )
+
+
+def read_files(
+    labelled: Iterable[tuple[str, Path]],
+) -> tuple[list[tuple[str, Any]], dict[str, dict[KeyPath, int]], dict[str, str]]:
+    """Read and parse files: ``(label, fragment)`` pairs, the line of every key
+    per label, and the sha256 of every file's bytes per label."""
+    fragments: list[tuple[str, Any]] = []
+    lines: dict[str, dict[KeyPath, int]] = {}
+    hashes: dict[str, str] = {}
+    for label, path in labelled:
+        text = read_config_text(path, label)
+        hashes[label] = hashlib.sha256(path.read_bytes()).hexdigest()
+        data, lines[label] = load_yaml_lines(text, label)
+        fragments.append((label, data))
+    return fragments, lines, hashes
+
+
+def labelled_files(
+    root: Path | None, extra_files: Sequence[str | Path], source_id: str | None
+) -> list[tuple[str, Path]]:
+    """The files of a tree (none when ``root`` is ``None``) and the ``-f`` files,
+    in load order, with their provenance labels."""
+    labelled = (
+        [(source_label(p, root, source_id), p) for p in tree_files(root)]
+        if root is not None
+        else []
+    )
+    labelled += [
+        (f"cli:-f[{index}]:{Path(extra).name}", Path(extra))
+        for index, extra in enumerate(extra_files)
+    ]
+    return labelled
+
+
 def tree_files(root: Path) -> list[Path]:
     """Return the fragment files of a config tree in load order.
 
@@ -389,6 +512,7 @@ def load_config(
     *,
     source: RunSource | None = None,
     claims: ClaimSet | None = None,
+    exclusive: bool = True,
 ) -> LoadedConfig:
     """Load a config tree and extra files into one document.
 
@@ -400,6 +524,8 @@ def load_config(
         source: where the tree comes from (kind, id, revision, dirty); the
             loader never inspects version control itself.
         claims: as for :func:`merge_fragments`.
+        exclusive: as for :func:`merge_fragments`; on by default for a tree, so
+            each key path belongs to one file and file order decides nothing.
 
     Raises:
         ConfigSyntaxError: when a file is not valid strict YAML.
@@ -411,19 +537,15 @@ def load_config(
     """
     root = Path(root)
     source = source or RunSource()
-    labelled = [(source_label(p, root, source.id), p) for p in tree_files(root)]
-    labelled += [
-        (f"cli:-f[{index}]:{Path(extra).name}", Path(extra))
-        for index, extra in enumerate(extra_files)
-    ]
-    fragments = []
-    lines: dict[str, dict[KeyPath, int]] = {}
-    for label, path in labelled:
-        data, lines[label] = load_yaml_lines(read_config_text(path, label), label)
-        fragments.append((label, data))
+    fragments, lines, _ = read_files(labelled_files(root, extra_files, source.id))
     fragments, orphans = _drop_orphan_state(fragments, root, source.id)
     loaded = merge_fragments(
-        fragments, root=root, source=source, lines=lines, claims=claims
+        fragments,
+        root=root,
+        source=source,
+        lines=lines,
+        claims=claims,
+        exclusive=exclusive,
     )
     loaded.warnings += orphans
     return loaded
