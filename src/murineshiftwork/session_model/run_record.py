@@ -40,7 +40,7 @@ class RunRecord(VersionedFile):
     """``run.json``: the request and the resolved run, verbatim."""
 
     model: Literal["msw.run"] = "msw.run"
-    schema_version: str = "1.1"
+    schema_version: str = "1.2"
     request: RunRequest
     resolved: ResolvedRun
     overrides: list[Override] = Field(default_factory=list)
@@ -51,6 +51,11 @@ class RunRecord(VersionedFile):
     under its lock) or ``return`` (nothing on disk; the run's result carries the
     updated state document and its revision). ``None`` for a run with no subject
     state (a procedure, a check); since 1.1."""
+    state_write_from: str | None = None
+    """What chose ``state_write``: ``default`` (``tree`` with a config tree, else
+    ``return``), ``host policy`` (the host file's ``policy.state_write``),
+    ``--state-to``, or ``request`` (a run started by a request always returns its
+    state); since 1.2."""
 
     @model_validator(mode="after")
     def _same_run(self) -> Self:

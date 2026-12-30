@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import uuid
 from datetime import UTC, datetime, timedelta
 
@@ -288,6 +289,24 @@ def connector(tmp_path, tree):
 
 def test_connector_implements_the_protocol(connector):
     assert isinstance(connector, OutputConnector)
+
+
+def test_run_record_names_what_chose_where_state_goes(tree):
+    run, _ = _resolved(tree, "setup-a", S1, "task_a")
+    record = RunRecord(
+        request=request("setup-a", S1, "task_a"),
+        resolved=run,
+        state_write="return",
+        state_write_from="--state-to",
+    )
+    back = RunRecord.from_json(record.to_json())
+    assert (back.state_write, back.state_write_from) == ("return", "--state-to")
+    assert back.schema_version == "1.2"
+    # a 1.1 record has no state_write_from and still reads
+    old = json.loads(record.to_json())
+    old["schema_version"] = "1.1"
+    del old["state_write_from"]
+    assert RunRecord.from_json(json.dumps(old)).state_write_from is None
 
 
 def test_run_and_bound_records_are_written_once(tree, connector):
