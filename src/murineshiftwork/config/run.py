@@ -28,7 +28,7 @@ mutable with the loaded config and cannot change after its hash is taken.
 does not, because it travels between hosts that may run different releases. It
 declares ``model: msw.resolved_run`` and its ``schema_version`` (``major.minor``,
 registered in the model registry), the config schema it was resolved from
-(``config_schema_version``) and ``features``, the optional
+(``config_schema_version``, ``config_schema_minor``) and ``features``, the optional
 behaviour it depends on. A reader accepts a payload of its own major version, keeps
 fields it does not know verbatim, and refuses a payload of another major version or
 one that names a feature it does not know. Adding a field or a feature is a minor
@@ -39,7 +39,8 @@ fields in :data:`HASH_SCOPE`: settings, the entities (``uses``, ``devices``,
 ``boxes``), the task with its version, the mode, the procedure and its preset, the
 checks, ``requires``, the package versions, the level-0 defaults hash and the
 claims hash. Everything that describes one resolution rather than
-what runs is outside it: ``run_id`` and the request placeholders, ``source``,
+what runs is outside it: ``run_id`` and the request placeholders, ``source``, the
+config schema version,
 ``resolved_by``, ``provenance``; so are the subject, its identity, state and
 ``state_revision``, an inlined device file's
 ``file`` (its content and ``content_sha256`` are covered), the
@@ -67,6 +68,7 @@ from murineshiftwork.config.errors import (
 from murineshiftwork.config.frozen import FrozenDict, freeze
 from murineshiftwork.config.models import SCHEMA_VERSION
 from murineshiftwork.config.request import ContainerRef, GroupRef, RunId, RunKind
+from murineshiftwork.config.schema import check_supported
 
 Level = Literal[
     "defaults",
@@ -93,7 +95,7 @@ LEVELS: tuple[Level, ...] = get_args(Level)
 RESOLVED_RUN_MODEL: Final = "msw.resolved_run"
 """The registry name of the payload model."""
 
-PAYLOAD_VERSION: Final = "1.2"
+PAYLOAD_VERSION: Final = "1.3"
 """The payload's ``schema_version`` this package writes (``major.minor``)."""
 
 KNOWN_FEATURES: Final[frozenset[str]] = frozenset()
@@ -240,7 +242,11 @@ class ResolvedRun(_Wire):
         model: ``msw.resolved_run``.
         schema_version: payload schema version, ``major.minor``.
         features: optional behaviour this payload needs the reader to understand.
-        config_schema_version: config schema version the run was resolved from.
+        config_schema_version: config schema major version the run was resolved
+            from.
+        config_schema_minor: the highest config schema minor among the files the
+            run was resolved from (``3`` and ``"3.0"`` are minor 0); outside the
+            hash. Payload 1.3.
         kind: the kind of run.
         run_id: the request's run id; the session's ``session_uuid``.
         container, parent_run_id, group: the request's placeholders.
@@ -283,6 +289,7 @@ class ResolvedRun(_Wire):
     schema_version: str = PAYLOAD_VERSION
     features: tuple[str, ...] = ()
     config_schema_version: Literal[3] = SCHEMA_VERSION
+    config_schema_minor: int = Field(default=0, ge=0)
     kind: RunKind = "session"
     run_id: RunId
     container: ContainerRef | None = None
@@ -373,7 +380,10 @@ def check_payload_version(data: Mapping[str, Any]) -> None:
         PayloadVersionError: for another ``model``, a missing or malformed
             ``schema_version``, another major version, or a feature this reader
             does not know.
-        SchemaVersionError: when ``config_schema_version`` is not the integer 3.
+        SchemaVersionError: when ``config_schema_version`` is not the integer 3,
+            or ``config_schema_minor`` is above the minor this package reads: a
+            run resolved from a newer config may hold a value this host would
+            misread.
     """
     if data.get("model") != RESOLVED_RUN_MODEL:
         raise PayloadVersionError(
@@ -405,6 +415,12 @@ def check_payload_version(data: Mapping[str, Any]) -> None:
             f"resolved run has config_schema_version {schema!r}, this reader reads "
             f"{SCHEMA_VERSION} only"
         )
+    minor = data.get("config_schema_minor", 0)
+    if type(minor) is not int or minor < 0:
+        raise SchemaVersionError(
+            f"resolved run has config_schema_minor {minor!r}, expected a whole number"
+        )
+    check_supported(minor, "resolved run")
 
 
 def _check_hash(stated: Any, actual: str) -> None:

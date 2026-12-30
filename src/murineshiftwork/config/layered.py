@@ -165,8 +165,13 @@ from murineshiftwork.config.resolve import (
     parse_reference,
 )
 from murineshiftwork.config.run import RunSource
+from murineshiftwork.config.schema import (
+    declared_minor,
+    schema_minor,
+    schema_text,
+)
 from murineshiftwork.config.settings import SettingsEnvelope, check_envelope
-from murineshiftwork.config.strict_yaml import load_yaml_lines
+from murineshiftwork.config.strict_yaml import load_yaml, load_yaml_lines
 
 RUN: Final = "run"
 OWNER_SECTIONS: Final = ("machines", "setups", "subjects")
@@ -295,7 +300,8 @@ def check_layered_fragment(
     """Return a fragment's sections after checking its version and top-level keys.
 
     Raises:
-        SchemaVersionError: when ``schema_version`` is missing or not 3.
+        SchemaVersionError: when ``schema_version`` is missing, not schema 3, or
+            a minor this package does not read (:func:`~.schema.schema_minor`).
         ConfigError: for a fragment that is not a mapping, a host file, an unknown
             section, or a ``run`` section outside a ``-f`` file.
     """
@@ -304,7 +310,7 @@ def check_layered_fragment(
     if not isinstance(fragment, Mapping):
         raise ConfigError(f"{label}: a config file must be a mapping")
     version = fragment.get("schema_version")
-    if type(version) is not int or version != SCHEMA_VERSION:
+    if schema_minor(version, label) is None:
         raise SchemaVersionError(
             f"{label}: schema_version is {version!r}, this loader reads "
             f"{SCHEMA_VERSION} only"
@@ -732,6 +738,7 @@ def merge_layered(
         )
     return LayeredConfig(
         document=document,
+        schema_minor=max((declared_minor(f) for _, f in fragments), default=0),
         sources=sources,
         root=root,
         source=source,
@@ -1045,6 +1052,19 @@ def _sha(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def _entry_version(text: str, label: str) -> str | None:
+    """The config schema version a bundled file declares, as ``3.<minor>``, or
+    ``None`` when it declares no schema 3 version (the loader refuses it)."""
+    try:
+        data = load_yaml(text.removeprefix("\ufeff"), label)
+        if not isinstance(data, Mapping):
+            return None
+        minor = schema_minor(data.get("schema_version"), label)
+    except ConfigError:
+        return None
+    return None if minor is None else schema_text(minor)
+
+
 def bundle_entries(
     root: str | Path | None,
     extra_files: Sequence[str | Path] = (),
@@ -1056,10 +1076,13 @@ def bundle_entries(
 ) -> list[dict[str, str]]:
     """The source bundle of a tree and ``-f`` files.
 
-    One entry per file, ``{label, kind, sha256, text}``: the fragments in load order
-    (``kind: state`` for ``state/`` files, ``fragment`` for the others), then the referenced files (``references``, paths relative
-    to the root, or to ``reference_root`` when there is no tree; ``kind:
-    reference``, labelled by that path). ``text`` is the file's bytes as UTF-8, a
+    One entry per file, ``{label, kind, schema_version, sha256, text}``: the
+    fragments in load order (``kind: state`` for ``state/`` files, ``fragment``
+    for the others), then the referenced files (``references``, paths relative to
+    the root, or to ``reference_root`` when there is no tree; ``kind: reference``,
+    labelled by that path). ``schema_version`` is the config schema version a
+    fragment declares (``3.<minor>``; none on a reference), so a reader can refuse
+    a newer one before parsing the text. ``text`` is the file's bytes as UTF-8, a
     BOM included, so the sha256 of the text is the file's hash. ``only`` keeps just
     the labels named (a per-run bundle, :func:`contributing_files`).
     """
@@ -1074,11 +1097,14 @@ def bundle_entries(
 
     def entry(label: str, kind: BundleEntryKind, path: Path) -> dict[str, str]:
         data = path.read_bytes()
+        text = data.decode("utf-8")
+        version = None if kind == "reference" else _entry_version(text, label)
         return {
             "label": label,
             "kind": kind,
+            **({"schema_version": version} if version is not None else {}),
             "sha256": hashlib.sha256(data).hexdigest(),
-            "text": data.decode("utf-8"),
+            "text": text,
         }
 
     for label, path in labelled_files(base, extra_files, source_id):
@@ -1121,10 +1147,15 @@ def load_bundle(
     the run), so it folds into the subjects' state, replaces a subject's state
     whole, and counts in the state revision and the payload hash. A ``fragment``
     entry is a tree file or the run's own (``cli:-f[...]``, ``request:...``) by its
-    label; a ``reference`` entry is a file a device references.
+    label; a ``reference`` entry is a file a device references. An entry's
+    ``schema_version`` (bundles written before it have none) is checked before its
+    text is parsed, and must be the version the text declares.
 
     Raises:
-        ConfigError: an entry has no valid ``kind``, a fragment is labelled as a
+        SchemaVersionError: an entry's ``schema_version`` is not schema 3 or is a
+            minor this package does not read; one line naming the entry.
+        ConfigError: an entry has no valid ``kind``, its ``schema_version``
+            differs from its text's, a fragment is labelled as a
             ``state/`` file, or its text does not match its sha256; and as
             :func:`merge_layered`.
     """
@@ -1155,7 +1186,19 @@ def load_bundle(
                 f"bundle entry {label}: a fragment labelled as a state file; give it "
                 "kind state"
             )
+        declared = entry.get("schema_version")
+        minor = None if declared is None else schema_minor(declared, label)
+        if declared is not None and minor is None:
+            raise SchemaVersionError(
+                f"bundle entry {label}: schema_version is {declared!r}, this loader "
+                f"reads {SCHEMA_VERSION} only"
+            )
         parsed, lines[label] = load_yaml_lines(text.removeprefix("\ufeff"), label)
+        if minor is not None and declared_minor(parsed) != minor:
+            raise ConfigError(
+                f"bundle entry {label}: schema_version {declared} differs from the "
+                f"file's {schema_text(declared_minor(parsed))}"
+            )
         fragments.append((label, parsed))
     return merge_layered(
         fragments,

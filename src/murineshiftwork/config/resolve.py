@@ -560,6 +560,7 @@ def resolve(
             ),
         }
     run = ResolvedRun(
+        config_schema_minor=getattr(config, "schema_minor", 0),
         kind=request.kind,
         run_id=request.run_id,
         container=request.container,
