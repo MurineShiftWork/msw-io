@@ -60,6 +60,7 @@ from murineshiftwork.config.errors import (
     ConfigError,
     RequirementError,
     UnknownNameError,
+    UnresolvedReferenceError,
 )
 from murineshiftwork.config.frozen import FrozenDict
 from murineshiftwork.config.layered import (
@@ -70,6 +71,8 @@ from murineshiftwork.config.layered import (
     LayeredConfig,
     bundle_reference_loader,
     is_measured,
+    naming_file,
+    reference_target,
 )
 from murineshiftwork.config.merge import (
     History,
@@ -103,6 +106,7 @@ from murineshiftwork.config.resolve import (
     defaults_sha256,
     file_reference_loader,
     find_secrets,
+    read_reference_file,
 )
 from murineshiftwork.config.run import (
     EntityRef,
@@ -275,6 +279,42 @@ def check_reserved_keys(
             )
 
 
+def _reference_locator(
+    config: LayeredConfig, machine: str, load_reference: ReferenceLoader | None
+) -> Any:
+    """The ``locate`` hook of :func:`_inline_device` for ``machine``'s devices: a
+    reference is relative to the file that names it (:func:`reference_target`)."""
+
+    def locate(keys: KeyPath, reference: str) -> tuple[str, Any]:
+        path = ("machines", machine, *keys)
+        recorded, target = reference_target(config, path, reference)
+        named_in = naming_file(config, path) or "the config"
+        if target is None:
+            loader = load_reference
+            if loader is None:
+                return recorded, None
+
+            def load(ref: str) -> Any:
+                try:
+                    return loader(ref)
+                except UnresolvedReferenceError as exc:
+                    raise UnresolvedReferenceError(
+                        f"{exc}; named in {named_in}"
+                    ) from exc
+
+            return recorded, load
+
+        def load_file(ref: str) -> Any:
+            try:
+                return read_reference_file(target, reference)
+            except UnresolvedReferenceError as exc:
+                raise UnresolvedReferenceError(f"{exc}; named in {named_in}") from exc
+
+        return recorded, load_file
+
+    return locate
+
+
 def resolve_layered(
     config: LayeredConfig,
     request: RunRequest,
@@ -313,8 +353,10 @@ def resolve_layered(
         machine: the host's machine name; the setup's machine must equal it.
         source: the config source recorded in the run (the config's by default).
         resolved_by: who resolved the run.
-        load_reference: reads referenced files; from the bundle, the tree or the
-            config's ``reference_root`` when not given.
+        load_reference: reads referenced files named in tree files (as paths
+            relative to the root); from the bundle, the tree or the config's
+            ``reference_root`` when not given. A reference is relative to the file
+            that names it; one in an ``-f`` file is read from beside that file.
         claims: the claims to check with; the config's by default.
 
     Returns:
@@ -575,6 +617,7 @@ def resolve_layered(
                 load_reference,
                 claims,
                 inlined,
+                locate=_reference_locator(config, machine_name, load_reference),
             )
     services = to_jsonable(machine_cfg.services)
     secrets = sorted(

@@ -88,6 +88,13 @@ override.
 Every other value may be overridden by any later level; :mod:`.layered_resolve`
 reports overrides of essential parameters instead of refusing them.
 
+**File references.** A file a device references (a camera config) is relative to
+the file that names it, whichever file that is (:func:`reference_target`), so a
+file can be moved with what it references. A reference in a tree file must land
+inside the tree and is recorded relative to the root (normalised, so the same file
+named from two folders is recorded once); one in an ``-f`` file is read from
+beside that file, may lead anywhere and is recorded as the absolute path read.
+
 **Internal shape.** The merged document (``LayeredConfig.raw``) holds each overlay
 under its owner (``("subjects", "subj-1", "tasks", "task-a", "settings", ...)``), so
 the resolve finds a level's blocks by path. Lines are kept at those paths; the key a
@@ -99,9 +106,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import posixpath
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any, Final, Literal
 
 from msw_plugin_api.sections import ClaimSet
@@ -533,8 +542,9 @@ class LayeredConfig(LoadedConfig):
     internal shape (overlays under their owner). ``roles`` says what each file is;
     ``hashes`` is the sha256 of every file by label. ``references`` holds the
     referenced files' text by path when the config came from a bundle;
-    ``reference_root`` is where referenced files are read from when there is no
-    tree (``root`` is used when there is one).
+    ``reference_root`` is where a reference from a fragment that is no file on disk
+    is read from when there is no tree (``root`` is used when there is one); a
+    reference in a file is relative to that file (:func:`reference_target`).
     """
 
     raw: dict[str, Any] = field(default_factory=dict)
@@ -545,6 +555,9 @@ class LayeredConfig(LoadedConfig):
     state_sources: dict[str, str] = field(default_factory=dict)
     """Per subject, the label of the source its state came from: a ``state/`` file
     of the tree, a subject's own file, an ``-f`` file or a request's state entry."""
+    file_paths: dict[str, Path] = field(default_factory=dict)
+    """The path of each file read from disk, by label (tree and ``-f`` files): a
+    file reference is read relative to the file that names it."""
 
     def written_key(self, label: str | None, path: KeyPath) -> KeyPath:
         """The key path as written in file ``label`` of the internal ``path``: an
@@ -572,16 +585,19 @@ def load_layered(
     """Load a config tree (or none, with ``root=None``) and the run's ``-f`` files
     into one master document.
 
-    ``reference_root`` is where files referenced by devices (camera configs) are
-    read from when there is no tree; with a tree they are read from ``root``.
+    A file referenced by a device (a camera config) is read relative to the file
+    that names it (:func:`reference_target`). ``reference_root`` is where a
+    reference from a fragment that is no file on disk is read from when there is
+    no tree.
 
     Raises:
         ConfigError: as :func:`merge_layered`, and for unreadable files.
     """
     source = source or RunSource()
     base = Path(root) if root is not None else None
-    fragments, lines, hashes = read_files(labelled_files(base, extra_files, source.id))
-    return merge_layered(
+    labelled = labelled_files(base, extra_files, source.id)
+    fragments, lines, hashes = read_files(labelled)
+    loaded = merge_layered(
         fragments,
         lines=lines,
         hashes=hashes,
@@ -590,6 +606,8 @@ def load_layered(
         claims=claims,
         reference_root=Path(reference_root) if reference_root is not None else None,
     )
+    loaded.file_paths = dict(labelled)
+    return loaded
 
 
 def merge_layered(
@@ -1164,12 +1182,58 @@ def bundle_reference_loader(references: Mapping[str, str]) -> Any:
     return load
 
 
+def naming_file(config: LayeredConfig, path: KeyPath) -> str | None:
+    """The label of the file that wrote the value at ``path`` (internal shape), or
+    of the nearest parent written whole (a list is written whole)."""
+    for n in range(len(path), 0, -1):
+        if path[:n] in config.sources:
+            return config.sources[path[:n]]
+    return None
+
+
+def reference_target(
+    config: LayeredConfig, path: KeyPath, reference: str
+) -> tuple[str, Path | None]:
+    """Where a device's file reference points: relative to the file that names it.
+
+    ``path`` is the internal key path of the device field holding the reference.
+    Returns ``(recorded, file)``: for a tree file (or a fragment that is no file on
+    disk) the reference relative to the config root, normalised, and ``None``; for
+    an ``-f`` file the absolute path of the referenced file, as both.
+
+    Raises:
+        UnresolvedReferenceError: the reference is malformed, or one from a tree
+            file leads outside the config root.
+    """
+    rel = check_reference(reference, parents=True)
+    label = naming_file(config, path)
+    source_id = config.source.id if config.source is not None else None
+    on_disk = config.file_paths.get(label or "")
+    if label is not None and on_disk is not None:
+        if source_kind(label, source_id) == "cli":
+            target = Path(
+                os.path.normpath(on_disk.absolute().parent.joinpath(*rel.parts))
+            )
+            return str(target), target
+        prefix = f"{source_id}:" if source_id else ""
+        folder = PurePosixPath(label.removeprefix(prefix)).parent
+    else:
+        folder = PurePosixPath(".")
+    recorded = posixpath.normpath((folder / rel).as_posix())
+    if recorded == ".." or recorded.startswith("../"):
+        raise UnresolvedReferenceError(
+            f"file reference {reference!r} in {label or 'the config'} leads outside "
+            "the config root"
+        )
+    return recorded, None
+
+
 def referenced_files(config: LayeredConfig) -> list[str]:
-    """The files the document's devices reference (camera configs), as written:
-    paths relative to the reference root, which a bundle carries beside the
-    fragments."""
+    """The files the document's devices reference (camera configs): paths relative
+    to the reference root, which a bundle carries beside the fragments. A reference
+    is relative to the file that names it (:func:`reference_target`)."""
     out: set[str] = set()
-    for machine in (config.raw.get("machines") or {}).values():
+    for machine_name, machine in (config.raw.get("machines") or {}).items():
         if not isinstance(machine, Mapping):
             continue
         for keys, section in entity_sections(machine):
@@ -1178,7 +1242,8 @@ def referenced_files(config: LayeredConfig) -> list[str]:
             for name in file_fields(config.claims, machine, keys):
                 reference = section.get(name)
                 if isinstance(reference, str):
-                    out.add(reference)
+                    path = ("machines", machine_name, *keys, name)
+                    out.add(reference_target(config, path, reference)[0])
     return sorted(out)
 
 
@@ -1207,6 +1272,8 @@ __all__ = [
     "load_layered",
     "merge_layered",
     "place_fragment",
+    "naming_file",
+    "reference_target",
     "referenced_files",
     "shape_problems",
 ]

@@ -38,6 +38,8 @@ Order of work:
 
 **File references** are relative to the config root, whichever file holds them, so
 a one-file config and the same config split over many files inline the same files.
+(The layered config of ``layered_resolve`` reads a reference relative to the file
+that names it instead, and records it relative to the root.)
 They are written with ``/``, never leave the root (``..``, absolute paths, drive
 letters, backslashes and symlinks out of the tree are refused) and are never
 interpolated: ``${...}`` variables are host facts, expanded at bind.
@@ -132,12 +134,17 @@ _REQUEST_FIELDS = frozenset(
 """Payload fields copied from the request unchanged."""
 
 
-def check_reference(reference: str) -> PurePosixPath:
+def check_reference(reference: str, *, parents: bool = False) -> PurePosixPath:
     """Return a file reference as a relative POSIX path, refusing any other form.
+
+    ``parents`` allows ``..`` parts: a reference relative to the file that names it
+    (layered config) may climb out of that file's folder; the caller checks where
+    it lands.
 
     Raises:
         UnresolvedReferenceError: for an empty, absolute, drive-lettered,
-            backslashed, home-relative, interpolated or ``..`` reference.
+            backslashed, home-relative, interpolated or (unless ``parents``) ``..``
+            reference.
     """
     rel = PurePosixPath(reference)
     problem = None
@@ -149,7 +156,7 @@ def check_reference(reference: str) -> PurePosixPath:
         problem = "must be relative to the config root"
     elif "$" in reference:
         problem = "cannot use variables; they are expanded on the executing host"
-    elif ".." in rel.parts:
+    elif ".." in rel.parts and not parents:
         problem = "must stay inside the config root"
     if problem:
         raise UnresolvedReferenceError(f"file reference {reference!r} {problem}")
@@ -206,23 +213,39 @@ def file_reference_loader(root: str | Path) -> ReferenceLoader:
 
     def load(reference: str) -> Any:
         rel = check_reference(reference)
-        try:
-            path = base.joinpath(*rel.parts).resolve(strict=True)
-        except (FileNotFoundError, NotADirectoryError):
-            raise UnresolvedReferenceError(
-                f"referenced file {reference!r} not found"
-            ) from None
-        if not path.is_relative_to(base):
-            raise UnresolvedReferenceError(
-                f"file reference {reference!r} leads outside the config root"
-            )
-        if not path.is_file():
-            raise UnresolvedReferenceError(
-                f"file reference {reference!r} is not a file"
-            )
-        return parse_reference(read_config_text(path, reference), reference)
+        return read_reference_file(base.joinpath(*rel.parts), reference, within=base)
 
     return load
+
+
+def read_reference_file(
+    path: Path, reference: str, *, within: Path | None = None
+) -> Any:
+    """Read a referenced YAML or JSON file at ``path`` (``reference`` as written).
+
+    With ``within``, the file, symlinks followed, must lie inside it. YAML is read
+    by the strict loader; ``.json`` files by a JSON parser that refuses duplicate
+    keys and non-finite numbers.
+
+    Raises:
+        UnresolvedReferenceError: the file is missing (naming the path looked
+            for), not a file, or outside ``within``.
+    """
+    try:
+        resolved = path.resolve(strict=True)
+    except (FileNotFoundError, NotADirectoryError):
+        raise UnresolvedReferenceError(
+            f"referenced file {reference!r} not found (looked for {path})"
+        ) from None
+    if within is not None and not resolved.is_relative_to(within):
+        raise UnresolvedReferenceError(
+            f"file reference {reference!r} leads outside the config root"
+        )
+    if not resolved.is_file():
+        raise UnresolvedReferenceError(
+            f"file reference {reference!r} is not a file ({path})"
+        )
+    return parse_reference(read_config_text(resolved, reference), reference)
 
 
 def scope_settings(
@@ -924,12 +947,19 @@ def _pick(collection: Mapping[str, Any], name: str, what: str) -> Any:
     return collection[name]
 
 
+ReferenceLocator = Callable[[KeyPath, str], tuple[str, ReferenceLoader]]
+"""Hook for a layered config: from a device field's key path (``devices``, the
+device, the field) and the reference as written, the reference as recorded and the
+loader that reads it (references relative to the file that names them)."""
+
+
 def _inline_device(
     name: str,
     spec: dict[str, Any],
     load_reference: ReferenceLoader | None,
     claims: ClaimSet,
     inlined: dict[KeyPath, str],
+    locate: ReferenceLocator | None = None,
 ) -> dict[str, Any]:
     machine = {"devices": {name: spec}}
     for keys, section in list(entity_sections(machine)):
@@ -945,14 +975,18 @@ def _inline_device(
                     f"device {where}: must be a file reference, found "
                     f"{type(reference).__name__}"
                 )
-            check_reference(reference)
-            if load_reference is None:
+            loader = load_reference
+            if locate is not None:
+                reference, loader = locate((*keys, field_name), reference)
+            else:
+                check_reference(reference)
+            if loader is None:
                 raise UnresolvedReferenceError(
                     f"device {where} references {reference!r}, and no reference "
                     "loader is available to inline it"
                 )
             try:
-                content = to_jsonable(load_reference(reference))
+                content = to_jsonable(loader(reference))
             except (TypeError, ValueError) as exc:
                 if isinstance(exc, ConfigError):
                     raise
