@@ -59,6 +59,7 @@ from murineshiftwork.config.merge import (
 )
 from murineshiftwork.config.models import SCHEMA_VERSION, SECTIONS, ConfigDocument
 from murineshiftwork.config.run import RunSource
+from murineshiftwork.config.schema import declared_minor, schema_minor, schema_text
 from murineshiftwork.config.settings import level_problem_keys
 from murineshiftwork.config.strict_yaml import load_yaml_lines, read_config_text
 
@@ -93,6 +94,7 @@ class LoadedConfig:
             and run-time checks from the same set.
         warnings: sections no installed package claims, and unusable claim
             entry points; reported, not refused.
+        schema_minor: the highest config schema minor the files declare.
     """
 
     document: ConfigDocument
@@ -105,6 +107,14 @@ class LoadedConfig:
     lines: dict[tuple[str, KeyPath], int] = field(default_factory=dict)
     claims: ClaimSet = field(default_factory=ClaimSet)
     warnings: list[ClaimFinding] = field(default_factory=list)
+    schema_minor: int = 0
+    """The config schema minor of the files merged: the highest one any declares
+    (``3`` is ``3.0``). Recorded with each run, outside its hash."""
+
+    @property
+    def schema_version(self) -> str:
+        """The config schema version of the files merged, ``3.<minor>``."""
+        return schema_text(self.schema_minor)
 
     def line(self, label: str | None, path: KeyPath) -> int | None:
         """Return the line where ``label`` wrote ``path``, or the nearest key above
@@ -122,7 +132,8 @@ def check_fragment(fragment: Any, label: str) -> dict[str, Any]:
     """Return a fragment's sections after checking its schema version and keys.
 
     Raises:
-        SchemaVersionError: when ``schema_version`` is missing or not the integer 3.
+        SchemaVersionError: when ``schema_version`` is missing, not schema 3
+            (``3`` or ``"3.<minor>"``), or a minor this package does not read.
         ConfigError: when the fragment is not a mapping, looks like a host file, or
             has an unknown top-level key.
     """
@@ -131,7 +142,7 @@ def check_fragment(fragment: Any, label: str) -> dict[str, Any]:
     if not isinstance(fragment, Mapping):
         raise ConfigError(f"{label}: a config file must be a mapping")
     version = fragment.get("schema_version")
-    if type(version) is not int or version != SCHEMA_VERSION:
+    if schema_minor(version, label) is None:
         raise SchemaVersionError(
             f"{label}: schema_version is {version!r}, this loader reads "
             f"{SCHEMA_VERSION} only; migrate the config before loading it"
@@ -224,6 +235,7 @@ def merge_fragments(
         )
     return LoadedConfig(
         document=document,
+        schema_minor=max((declared_minor(f) for _, f in fragments), default=0),
         sources=sources,
         root=root,
         source=source or RunSource(),

@@ -69,6 +69,9 @@ class ConfigRef(DataModel):
     """
 
     schema_version: int = 3
+    schema_minor: int = Field(default=0, ge=0)
+    """The config schema minor the run was resolved from (``3.<minor>``); since
+    session 3.1."""
     payload_version: str | None = None
     payload_sha256: str
     bound_sha256: str | None = None
@@ -107,7 +110,7 @@ class Session(VersionedFile):
     """
 
     model: Literal["msw.session"] = "msw.session"
-    schema_version: str = "3.0"
+    schema_version: str = "3.1"
     msw_format_version: Literal[3] = 3
     status: Status = "running"
     identity: SessionIdentity

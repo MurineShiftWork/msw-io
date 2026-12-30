@@ -106,6 +106,7 @@ from murineshiftwork.config.run import (
     RunSource,
     TaskRef,
 )
+from murineshiftwork.config.schema import SCHEMA_MINOR, schema_minor, schema_text
 from murineshiftwork.config.settings import (
     ALLOWED_LEVELS,
     SettingsEnvelope,
@@ -123,6 +124,7 @@ __all__ = [
     "PAYLOAD_VERSION",
     "ROLES",
     "ROLE_DEVICE_TYPES",
+    "SCHEMA_MINOR",
     "SCHEMA_VERSION",
     "SECTIONS",
     "Box",
@@ -180,6 +182,8 @@ __all__ = [
     "new_entity_id",
     "new_run_id",
     "resolve",
+    "schema_minor",
+    "schema_text",
     "sha256_hex",
     "state_revision",
     "payload_leaves",

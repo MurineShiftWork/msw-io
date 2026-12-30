@@ -35,6 +35,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 from murineshiftwork.config.endpoints import CAMERA_AGENTS_SERVICE, CAMERA_AGENTS_TOKEN
 from murineshiftwork.config.errors import ConfigError, SchemaVersionError
 from murineshiftwork.config.models import SECTIONS
+from murineshiftwork.config.schema import schema_minor
 from murineshiftwork.config.strict_yaml import load_yaml, read_config_text
 
 HOST_SCHEMA_VERSION = 3
@@ -79,7 +80,8 @@ class HostPolicy(_Strict):
 class HostFile(_Strict):
     """``~/.msw-machine.yaml``, schema 3."""
 
-    schema_version: Literal[3]
+    schema_version: int | str
+    """``3`` or ``"3.<minor>"``, checked by :func:`parse_host_file`."""
     machine: str = Field(min_length=1)
     paths: dict[str, str] = Field(default_factory=dict)
     services: dict[str, dict[str, Any]] = Field(default_factory=dict)
@@ -117,13 +119,14 @@ def parse_host_file(data: Any, label: str = "host file") -> HostFile:
     """Validate a host file's content.
 
     Raises:
-        SchemaVersionError: ``schema_version`` is not 3.
+        SchemaVersionError: ``schema_version`` is not schema 3, or a minor this
+            package does not read.
         HostFileError: a config section is present, or the content does not validate.
     """
     if not isinstance(data, dict):
         raise HostFileError(f"{label}: a host file must be a mapping")
     version = data.get("schema_version")
-    if type(version) is not int or version != HOST_SCHEMA_VERSION:
+    if schema_minor(version, label) is None:
         raise SchemaVersionError(
             f"{label}: schema_version is {version!r}; a schema 3 host file is "
             f"needed (msw config migrate writes host/<machine>.yaml)"

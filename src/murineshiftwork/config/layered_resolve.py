@@ -643,6 +643,7 @@ def resolve_layered(
             ),
         }
     run = ResolvedRun(
+        config_schema_minor=config.schema_minor,
         kind=request.kind,
         run_id=request.run_id,
         container=request.container,

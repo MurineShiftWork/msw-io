@@ -89,3 +89,38 @@ msw-io is a *namespace contributor*: its Python package lives at
 `murineshiftwork.namespace` - the same top-level namespace used by the
 `murineshiftwork` acquisition stack.  Both packages can coexist in the
 same environment; neither requires the other.
+
+## Config schema versions
+
+Every schema 3 config file (tree file, `-f` file, bundle entry) and the host file
+declares `schema_version: 3` or `schema_version: "3.<minor>"`; `3` means `3.0`.
+The minor is quoted because YAML reads `3.1` as a float (and `3.10` as `3.1`); an
+unquoted number is refused with that hint.
+
+- A minor only adds optional fields with a default, so software reading `3.M`
+  reads every `3.N` with `N <= M`. `murineshiftwork.config.schema.SCHEMA_MINOR`
+  is the highest minor this release reads.
+- A file declaring a newer minor is refused in one line before any model reads
+  it: `<file>: schema 3.<N> needs a newer msw (this one reads up to 3.<M>);
+  upgrade msw`. The models refuse unknown keys, so without this check an older
+  release would fail on the new field with a validation error, or a tolerant
+  reader would drop a value whose meaning it does not know.
+- A tree may mix minors; its version is the highest one. Each run records it as
+  `config_schema_minor` in the resolved run (outside the payload hash: the same
+  values give the same hash whatever version the files declare) and as
+  `config.schema_minor` in the session file. A host refuses a resolved run of a
+  newer minor the same way.
+- A bundle entry carries the version its text declares, so a reader refuses a
+  newer one before parsing the text.
+
+To add a field in a new minor:
+
+1. Add it to its model as optional, with a default that keeps today's behaviour
+   (for example a port's `delivery: valve | pump`, default `valve`).
+2. Bump `SCHEMA_MINOR`.
+3. Files that use the field declare the new minor; the others keep theirs.
+   Writers write the lowest version that holds what they write.
+4. If existing trees need values filled in, migrate gets an upgrade step that
+   writes them and the new version.
+
+Removing a field or changing its meaning is a new major version.
