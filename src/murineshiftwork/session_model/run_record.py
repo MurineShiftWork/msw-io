@@ -10,6 +10,12 @@ is what the executing host derived when it bound the run: device nodes, expanded
 paths, service endpoints, valve open times, its own package versions. It names the
 secrets it used and where each came from, never their values.
 
+``run.json`` also holds the run's prechecks (``prechecks``): what the host checked
+before the session started (each device port, service, camera agent, the data
+dir), with the result and the time each took. They describe this host at start,
+not the run asked for, so they are outside the payload hash like every other
+field beside ``resolved``.
+
 The session YAML holds the resolved run's ``payload_sha256`` and ``bound.json``'s
 ``sha256()``, so a reader can tell that the files belong to the session unchanged.
 """
@@ -21,7 +27,7 @@ from typing import Any, Literal, Self
 
 from pydantic import AwareDatetime, Field, model_validator
 
-from murineshiftwork.components import register
+from murineshiftwork.components import Component, register
 from murineshiftwork.config import (
     Override,
     ResolvedRun,
@@ -34,13 +40,43 @@ from murineshiftwork.session_model.base import (
     loads_strict,
 )
 
+PrecheckResult = Literal["ok", "warn", "fail", "simulated", "skip"]
+"""``ok``; ``warn`` an optional check that failed; ``fail`` a required check that
+failed (the run is refused); ``simulated`` not checked, the run is simulated;
+``skip`` not applicable on this host."""
+
+
+class Precheck(Component):
+    """One check of a run's prechecks: a device or service, and what was checked."""
+
+    device: str
+    """What was checked: a device role (``bpod``), a camera group or agent, a
+    service (``openephys``), ``data dir``, a secret."""
+    check: str
+    """How: ``serial open``, ``agent status``, ``free space`` ..."""
+    result: PrecheckResult
+    required: bool
+    """Whether a failure refuses the run; an optional one only warns."""
+    seconds: float = Field(ge=0)
+    detail: str = ""
+
+
+class Prechecks(Component):
+    """The checks a host ran, in parallel, before the run's session started."""
+
+    checked_at: AwareDatetime
+    simulated: bool
+    ok: bool
+    """No required check failed."""
+    checks: list[Precheck] = Field(default_factory=list)
+
 
 @register
 class RunRecord(VersionedFile):
     """``run.json``: the request and the resolved run, verbatim."""
 
     model: Literal["msw.run"] = "msw.run"
-    schema_version: str = "1.2"
+    schema_version: str = "1.3"
     request: RunRequest
     resolved: ResolvedRun
     overrides: list[Override] = Field(default_factory=list)
@@ -56,6 +92,9 @@ class RunRecord(VersionedFile):
     ``return``), ``host policy`` (the host file's ``policy.state_write``),
     ``--state-to``, or ``request`` (a run started by a request always returns its
     state); since 1.2."""
+    prechecks: Prechecks | None = None
+    """What the host checked before the session started (:class:`Prechecks`);
+    ``None`` for a run started without them. Outside the payload hash; since 1.3."""
 
     @model_validator(mode="after")
     def _same_run(self) -> Self:

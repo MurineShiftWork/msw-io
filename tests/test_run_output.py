@@ -31,6 +31,8 @@ from murineshiftwork.output import (
 from murineshiftwork.session_model import (
     STATE_CONFLICT,
     BoundRecord,
+    Precheck,
+    Prechecks,
     RunRecord,
     RunResult,
     StateApply,
@@ -301,12 +303,53 @@ def test_run_record_names_what_chose_where_state_goes(tree):
     )
     back = RunRecord.from_json(record.to_json())
     assert (back.state_write, back.state_write_from) == ("return", "--state-to")
-    assert back.schema_version == "1.2"
+    assert back.schema_version == "1.3"
     # a 1.1 record has no state_write_from and still reads
     old = json.loads(record.to_json())
     old["schema_version"] = "1.1"
     del old["state_write_from"]
     assert RunRecord.from_json(json.dumps(old)).state_write_from is None
+
+
+def test_run_record_carries_prechecks_outside_the_hash(tree):
+    run, _ = _resolved(tree, "setup-a", S1, "task_a")
+    prechecks = Prechecks(
+        checked_at=T0,
+        simulated=False,
+        ok=False,
+        checks=[
+            Precheck(
+                device="bpod",
+                check="serial open",
+                result="fail",
+                required=True,
+                seconds=0.01,
+                detail="port not accessible",
+            ),
+            Precheck(
+                device="labwatch",
+                check="tcp connect",
+                result="warn",
+                required=False,
+                seconds=1.0,
+            ),
+        ],
+    )
+    plain = RunRecord(request=request("setup-a", S1, "task_a"), resolved=run)
+    record = RunRecord(
+        request=request("setup-a", S1, "task_a"), resolved=run, prechecks=prechecks
+    )
+    back = RunRecord.from_json(record.to_json())
+    assert back.prechecks == prechecks
+    assert back.payload_sha256 == plain.payload_sha256
+    assert plain.prechecks is None
+    with pytest.raises(ValidationError, match="result"):
+        Precheck(device="x", check="y", result="maybe", required=True, seconds=0)
+    # a 1.2 record has no prechecks and still reads
+    old = json.loads(plain.to_json())
+    old["schema_version"] = "1.2"
+    del old["prechecks"]
+    assert RunRecord.from_json(json.dumps(old)).prechecks is None
 
 
 def test_run_and_bound_records_are_written_once(tree, connector):

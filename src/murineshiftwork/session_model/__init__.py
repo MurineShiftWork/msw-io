@@ -3,7 +3,7 @@
 | File | Model | Class | Written |
 |---|---|---|---|
 | ``<base>.msw.session.yaml`` | ``msw.session`` 3.0 | ``Session`` | at start, replaced at end |
-| ``<base>.msw.run.json`` | ``msw.run`` 1.2 | ``RunRecord`` | once, before the first trial |
+| ``<base>.msw.run.json`` | ``msw.run`` 1.3 | ``RunRecord`` | once, before the first trial |
 | ``<base>.msw.bound.json`` | ``msw.bound_run`` 1.1 | ``BoundRecord`` | once, after bind |
 | ``<base>.msw.trials.jsonl`` | ``msw.trials`` 2.0 | ``TrialsHeader`` + ``Trial`` | header, then one line per row, appended |
 | ``<base>.msw.state.jsonl`` | ``msw.state_updates`` 1.0 | ``StateUpdate`` | one line per update, appended |
@@ -38,7 +38,12 @@ from murineshiftwork.session_model.result import (
     RunResult,
     state_conflict_warnings,
 )
-from murineshiftwork.session_model.run_record import BoundRecord, RunRecord
+from murineshiftwork.session_model.run_record import (
+    BoundRecord,
+    Precheck,
+    Prechecks,
+    RunRecord,
+)
 from murineshiftwork.session_model.session import (
     SESSION_FILES,
     ConfigRef,
@@ -86,6 +91,8 @@ __all__ = [
     "Event",
     "FileRef",
     "Hardware",
+    "Precheck",
+    "Prechecks",
     "RunRecord",
     "RunRequest",
     "Session",
