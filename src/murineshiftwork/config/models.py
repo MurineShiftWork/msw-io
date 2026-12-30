@@ -413,20 +413,18 @@ class Procedure(_Strict):
 class Identity(BaseModel):
     """Who a subject is; fields beyond these are kept as given.
 
-    The subject's id is its key (``subjects.seq001``), written nowhere else: a
-    ``subject_id`` field here is refused. ``animal_id`` is the animal's registry id
-    (``m0001``) and ``tag_id`` its physical tag (``001``), both strings, so a tag
-    keeps its leading zeros. With the key they build the subject's folder name
-    (``seq001_m0001_001``, :func:`subject_dir_of`). ``ear_tag`` and ``rfid`` are
-    the animal's tags as read, when known. Every subject but a test subject (key
-    starting with ``_``) sets ``animal_id`` (:func:`check_identity`). ``aliases``
-    are further names ``msw run -s`` accepts for the subject.
+    The subject's id is its key (``subjects.<subject_id>``), written nowhere else: a
+    ``subject_id`` field here is refused. The fields the namespace in use declares
+    for the subject's folder name (its ``subject_dir`` rule, e.g. an animal id and a
+    tag) are written here as strings, by their names in the spec; with the key they
+    build the folder name (:func:`subject_dir_of`), checked by
+    :func:`check_identity`. A namespace may declare none: the folder name is then
+    the key. ``ear_tag`` and ``rfid`` are the animal's tags as read, when known.
+    ``aliases`` are further names ``msw run -s`` accepts for the subject.
     """
 
     model_config = ConfigDict(extra="allow")
 
-    animal_id: str | None = None
-    tag_id: str | None = None
     ear_tag: str | None = None
     rfid: str | None = None
     registered: IsoTimestamp | None = None
@@ -443,14 +441,9 @@ class Identity(BaseModel):
             )
         return data
 
-    @field_validator("animal_id", "tag_id", "ear_tag", "rfid", mode="before")
-    @classmethod
-    def _text(cls, value: Any, info: Any) -> Any:
-        if value is not None and not isinstance(value, str):
-            raise ValueError(
-                f"{info.field_name} {value!r} is not a string; quote it ('{value}')"
-            )
-        return value
+    def fields(self) -> dict[str, Any]:
+        """Every field as given, the namespace's included."""
+        return self.model_dump(exclude_unset=True)
 
 
 class StateMarker(_Strict):
@@ -506,59 +499,45 @@ def state_revision(state: Mapping[str, Any]) -> str:
 
 
 def check_identity(key: str, identity: Identity) -> None:
-    """Check a subject's identity fields against the spec and its key.
+    """Check a subject's identity fields against the namespace in use.
 
-    A test subject (``_`` prefix) has no fields: its folder name is its key.
-    Otherwise ``animal_id`` is required, ``animal_id`` and ``tag_id`` must match
-    the namespace patterns, ``ear_tag``, when set, must end with the animal id's
-    digits, and ``rfid``, when set with a ``tag_id``, must end with the tag.
+    A test subject (``_`` prefix) carries none of the namespace's fields: its folder
+    name is its key. Any other subject carries every required field, and each field
+    it carries matches the namespace's pattern (:func:`subject_dir_of`).
 
     Raises:
-        ValueError: naming the subject and the field that disagrees.
+        ValueError: naming the subject, the field and the namespace.
     """
+    from murineshiftwork.namespace.paths import subject_dir_rule
+
     if key.startswith("_"):
-        given = [f for f in ("animal_id", "tag_id") if getattr(identity, f)]
+        rule = subject_dir_rule()
+        given = [f for f in rule.fields if getattr(identity, f, None) is not None]
         if given:
             raise ValueError(
-                f"subject {key!r}: a test subject has no {' or '.join(given)}; "
+                f"subject {key!r}: a test subject has no {', '.join(given)}; "
                 "its folder name is its key"
             )
         return
-    if not identity.animal_id:
-        raise ValueError(f"subject {key!r}: identity.animal_id is required")
     try:
         subject_dir_of(key, identity)
     except ValueError as exc:
         raise ValueError(f"subject {key!r}: identity.{exc}") from None
-    digits = re.sub(r"\D", "", identity.animal_id)
-    if identity.ear_tag and not re.sub(r"\D", "", identity.ear_tag).endswith(digits):
-        raise ValueError(
-            f"subject {key!r}: identity.ear_tag {identity.ear_tag!r} does not end "
-            f"with the animal number {digits!r}"
-        )
-    tag = identity.tag_id
-    if identity.rfid and tag and not identity.rfid.endswith(tag):
-        raise ValueError(
-            f"subject {key!r}: identity.rfid {identity.rfid!r} does not end with "
-            f"the tag {tag!r}"
-        )
 
 
 def subject_dir_of(key: str, identity: Identity) -> str:
     """The subject's folder name: its key for a test subject, else built from the
-    key (the subject id) and the identity fields with the namespace rule
+    key and the identity fields by the namespace in use
     (:func:`murineshiftwork.namespace.paths.subject_dir`).
 
     Raises:
-        ValueError: a field is missing or does not match its pattern.
+        ValueError: a field is missing, not a string or does not match its pattern.
     """
     if key.startswith("_"):
         return key
     from murineshiftwork.namespace.paths import subject_dir
 
-    if not identity.animal_id:
-        raise ValueError(f"subject {key!r}: identity.animal_id is required")
-    return subject_dir(key, identity.animal_id, identity.tag_id)
+    return subject_dir(key, identity.fields())
 
 
 def _at(where: str, settings: Mapping[str, Any], level: str) -> list[str]:

@@ -24,11 +24,16 @@ validators:
     pattern: "[A-Za-z0-9]+"
     description: "Physical tag of the animal, e.g. 001, 4A7B. Alphanumeric; leading zeros kept."
 
-# v4.4: the rule that builds a subject's folder name from the subject's fields
-# (config: the subjects.<subject_id> key, identity.animal_id, identity.tag_id).
-# Not a hierarchy level: levels.subject stays permissive, so every older folder
-# name still reads. An absent optional field is dropped with the "_" before it.
+# v4.4: the subject's folder name. A config defines a subject once, as
+# subjects.<key>; `key` names the template field the key fills. The other template
+# fields are the identity fields a subject carries (identity.<field>, strings),
+# each checked with the validator of the same name. A field in optional_fields may
+# be absent and is then dropped with the "_" before it. `regex` splits an existing
+# folder name into the fields (migration). Not a hierarchy level: levels.subject
+# stays permissive, so every older folder name still reads. A namespace without
+# this block has no subject fields: the folder name is the key.
 subject_dir:
+  key: subject_id
   template: "{subject_id}_{animal_id}_{tag_id}"
   regex: "(?P<subject_id>[A-Za-z]+[0-9]+)_(?P<animal_id>[A-Za-z][0-9]+)(?:_(?P<tag_id>[A-Za-z0-9]+))?"
   optional_fields: [tag_id]

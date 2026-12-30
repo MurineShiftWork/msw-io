@@ -56,35 +56,38 @@ def check_entity_id(value: str, kind: EntityKind) -> str:
 
 
 def check_subject_key(key: str) -> str:
-    """Return ``key`` when it is a subject id (``seq001``) or a test subject (``_x``).
+    """Return ``key`` when it is a subject id of the namespace in use, or a test
+    subject (``_name``).
 
     The key of ``subjects.<key>`` is the subject's id and the only place it is
-    written; the folder name is built from it and the identity fields
-    (:func:`murineshiftwork.namespace.paths.subject_dir`).
+    written; the folder name is built from it and the identity fields the namespace
+    declares (:func:`murineshiftwork.namespace.paths.subject_dir`).
 
     Raises:
-        ValueError: naming the key, with the fields to write when the key is a whole
-            folder name (``seq001_m0001_001``).
+        ValueError: naming the key and the namespace, with the fields to write
+            when the key is a whole folder name.
     """
     if key.startswith("_"):
         return key
-    from murineshiftwork.namespace.paths import get_msw_builder, parse_subject
+    from murineshiftwork.namespace.paths import (
+        check_subject_id,
+        split_subject_dir,
+        subject_dir_rule,
+    )
 
     try:
-        get_msw_builder().validate_field("subject_id", key)
-    except ValueError:
-        pass
-    else:
-        return key
+        return check_subject_id(key)
+    except ValueError as exc:
+        reason = str(exc)
     try:
-        parsed = parse_subject(key)
+        sid, fields = split_subject_dir(key)
     except ValueError:
-        raise ValueError(
-            f"subject key {key!r} is not a subject id (letters then digits, e.g. "
-            "seq001) or a test subject (_name)"
-        ) from None
-    tag = f", tag_id: {parsed['tag_id']!r}" if parsed["tag_id"] else ""
+        raise ValueError(f"subject key {key!r} is not a subject id: {reason}") from None
+    if sid == key:
+        raise ValueError(f"subject key {key!r} is not a subject id: {reason}")
+    written = ", ".join(f"{k}: {v!r}" for k, v in fields.items())
     raise ValueError(
-        f"subject key {key!r} is a folder name; the key is the subject id: "
-        f"{parsed['subject_id']}: {{identity: {{animal_id: {parsed['animal_id']}{tag}}}}}"
+        f"subject key {key!r} is a folder name of namespace "
+        f"{subject_dir_rule().version}; the key is the subject id: "
+        f"{sid}: {{identity: {{{written}}}}}"
     )

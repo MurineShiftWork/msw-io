@@ -424,17 +424,13 @@ class _Reader:
         if data.get("registered"):
             identity["registered"] = str(data["registered"])
         if not name.startswith("_"):
-            # a v2 name is the folder name: the key is its subject id, the rest
-            # are identity fields
-            from murineshiftwork.namespace.paths import parse_subject
+            # a v2 name is the folder name: the namespace's subject_dir rule splits
+            # it into the key (the subject id) and the identity fields
+            from murineshiftwork.namespace.paths import split_subject_dir
 
             with contextlib.suppress(ValueError):  # a bad name fails at validation
-                parsed = parse_subject(name)
-                if len(parsed["fields"]) <= 1:
-                    name = parsed["subject_id"]
-                    identity["animal_id"] = parsed["animal_id"]
-                    if parsed["tag_id"]:
-                        identity["tag_id"] = parsed["tag_id"]
+                name, fields = split_subject_dir(name)
+                identity.update(fields)
         settings: dict[str, Any] = {}
         for task, block in (data.get("task_overrides") or {}).items():
             tr = self._translate(rel, task, block)

@@ -38,25 +38,32 @@ The *acquisition container* is what `load_acquisition` accepts.
 
 ### Subject folder names
 
-Since spec 4.4 a subject's folder name is built from fields by the spec's
-`subject_dir` rule, `{subject_id}_{animal_id}_{tag_id}`, where an absent `tag_id`
-is dropped with its `_` (`subject_dir()` in `namespace.paths`). Each field is
-checked with its validator and is a string, so a tag keeps its leading zeros.
+The namespace spec in use (`namespace.msw.yaml`, shipped with this package) decides
+how a subject's folder is named. Its `subject_dir` block names the template field
+the config's subject key fills (`key`), and the template's other fields are the
+subject's identity fields: each is checked with the validator of the same name, and
+those in `optional_fields` may be absent (dropped with the `_` before them). Spec
+4.4 declares `{subject_id}_{animal_id}_{tag_id}` with `tag_id` optional. A spec
+without the block declares no fields: the folder name is the key. `levels.subject`
+keeps its permissive pattern, so folder names written before, including ones the
+rule cannot build, still read.
 
-In a schema 3 config the subject is defined once, as `subjects.<subject_id>`; the
-key is the subject id and a `subject_id` field is refused. `identity.animal_id`
-(required) and `identity.tag_id` (optional) are identity keys: no later file, `-f`
-file or `-ts` may change them. The folder name is computed when needed and never
-stored, so the config cannot drift from it. `levels.subject` keeps its permissive
-pattern: folder names written before 4.4, including ones the rule cannot build,
-still read. A test subject (key starting with `_`) has no fields; its folder name
-is its key.
+In a schema 3 config a subject is defined once, as `subjects.<subject_id>`; a
+`subject_id` field is refused. The fields the namespace declares are written under
+`identity:` as strings, so a tag keeps its leading zeros. They sit there rather
+than beside `settings` because `identity` already holds what names the animal: no
+later file, `-f` file or `-ts` may change it, and runs copy it to `run.json`
+verbatim. The folder name is computed when needed (`subject_dir()`,
+`config.subject_dir_of()`) and never stored, so the config cannot drift from it.
+`split_subject_dir()` splits an existing folder name with the same rule and checks
+that it builds back. A test subject (key starting with `_`) carries none of the
+fields; its folder name is its key.
 
 `find_subject()` (`murineshiftwork.config`) selects a subject by its key, its
 folder name or one of `identity.aliases`. Each name selects exactly one subject:
 keys are unique, a folder name starts with its key, and an alias that names
-another subject is refused when the config loads. `animal_id` and `tag_id` need
-not be unique: one animal may be studied under two subject ids.
+another subject is refused when the config loads. Identity fields need not be
+unique: one animal may be studied under two subject ids.
 
 ## Artifact formats
 

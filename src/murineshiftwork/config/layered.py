@@ -71,8 +71,9 @@ run replaces what the tree holds.
 **What no later file may override.**
 
 - Identity keys, the names and ids a run selects by (:func:`is_identity`): an
-  entity's ``id``, a setup's ``machine``, a subject's ``identity.animal_id``,
-  ``tag_id``, ``ear_tag`` and ``rfid`` (the subject id is the subject's key).
+  entity's ``id``, a setup's ``machine``, a subject's ``identity`` fields that
+  name the animal: ``ear_tag``, ``rfid`` and the fields the namespace in use builds
+  the folder name from (the subject id is the subject's key).
 - Valve calibrations (:func:`is_calibration`): only a state source may replace
   them.
 - Service endpoints, tokens and secret references under a machine's ``services``:
@@ -211,9 +212,18 @@ _NOT_IN_OWNER: Final = frozenset(
     {"tasks", "procedures", "modes", "mode", "presets", "preset"}
 )
 
-IDENTITY_FIELDS: Final = frozenset({"animal_id", "tag_id", "ear_tag", "rfid"})
-"""Fields of a subject's ``identity`` that name the animal; with the key they build
-the subject's folder name, so no later file may change them."""
+IDENTITY_FIELDS: Final = frozenset({"ear_tag", "rfid"})
+"""Fields of a subject's ``identity`` that name the animal, besides the fields the
+namespace in use builds the folder name from (:func:`identity_fields`)."""
+
+
+def identity_fields() -> frozenset[str]:
+    """Every identity field no later file may change: :data:`IDENTITY_FIELDS` and
+    the fields of the namespace's ``subject_dir`` rule."""
+    from murineshiftwork.namespace.paths import subject_dir_rule
+
+    return IDENTITY_FIELDS | frozenset(subject_dir_rule().fields)
+
 
 BundleEntryKind = Literal["fragment", "state", "reference"]
 """What a source bundle entry is: a config fragment, measured state (read as a
@@ -250,7 +260,7 @@ def is_identity(path: KeyPath) -> bool:
         len(path) >= 4
         and path[0] == "subjects"
         and path[2] == "identity"
-        and path[3] in IDENTITY_FIELDS
+        and path[3] in identity_fields()
     )
 
 
