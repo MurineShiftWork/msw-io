@@ -651,6 +651,48 @@ def test_essential_overrides_are_reported_with_both_origins(
     assert all(p.startswith("/") for p in ESSENTIAL_PARAMETERS)
 
 
+MEASURED = {
+    "calibration": {
+        "substance": "water",
+        "measured_at": "2026-11-20T14:30:00+01:00",
+        "points": [
+            {"open_s": 0.01, "volume_ul": 0.6},
+            {"open_s": 0.03, "volume_ul": 2},
+        ],
+        "fit": {"model": "linear"},
+        "provenance": {"source": "migrated"},
+    }
+}
+
+
+def test_a_calibration_is_measured_state_not_an_override(
+    tree: Path, tmp_path: Path
+) -> None:
+    machine = TREE["machines/rig-a.yaml"]["machines"]["rig-a"]
+    box = {"box-1": {**machine["boxes"]["box-1"], "valves": {1: {}}}}
+    write(
+        tree,
+        {
+            "machines/rig-a.yaml": {
+                **TREE["machines/rig-a.yaml"],
+                "machines": {"rig-a": {**machine, "boxes": box}},
+            },
+            "state/machines.rig-a.yaml": {
+                "machines": {"rig-a": {"boxes": {"box-1": {"valves": {1: MEASURED}}}}}
+            },
+        },
+    )
+    port = {"machines": {"rig-a": {"devices": {"bpod-1": {"port": "COM9"}}}}}
+    res = resolved(load_layered(tree, [extra(tmp_path, "o.yaml", port)]))
+    substance = "/boxes/box-1/valves/1/calibration/substance"
+    assert value(res, substance) == "water"
+    assert res.provenance[substance].overrode  # it replaced the machine file's entry
+    assert {o.pointer for o in res.overrides} == {
+        "/devices/bpod-1/port",
+        "/settings/barcode/bits",
+    }
+
+
 def test_overriding_a_package_default_is_not_reported(tree: Path) -> None:
     write(tree, {"setups/setup-x.yaml": {"setups": {"setup-x": SETUP_X}}})
     res = resolved(load_layered(tree))

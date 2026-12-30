@@ -219,16 +219,36 @@ ESSENTIAL_PARAMETERS: Final[tuple[str, ...]] = (
     "/settings/hooks",
 )
 """Payload subtrees (JSON pointers) whose overrides a run reports: hardware and its
-ports, boxes with their valves and calibrations, which entity fills each role,
-cameras, the sync barcode and hooks. The one list :func:`essential_overrides` and
-every summary use."""
+ports, boxes with their valves, which entity fills each role, cameras, the sync
+barcode and hooks. The one list :func:`essential_overrides` and every summary use.
+A valve's calibration inside ``/boxes`` is measured state, not an override
+(:func:`is_measured_leaf`)."""
 
 
 def is_essential(pointer: str) -> bool:
-    """Whether a payload leaf lies in one of :data:`ESSENTIAL_PARAMETERS`."""
-    return any(
+    """Whether a payload leaf lies in one of :data:`ESSENTIAL_PARAMETERS` and is
+    not measured state."""
+    return not is_measured_leaf(pointer) and any(
         pointer == prefix or pointer.startswith(prefix + "/")
         for prefix in ESSENTIAL_PARAMETERS
+    )
+
+
+def is_measured_leaf(pointer: str) -> bool:
+    """Whether a payload leaf lies in a valve's calibration
+    (``/boxes/<box>/valves/<n>/calibration``).
+
+    Only a state source writes a calibration (a config file replacing one is
+    refused at load), so a calibration replacing the machine file's valve entry is
+    a measurement taking effect, not a choice of the config: it goes to the run
+    like any value and is left out of the override report.
+    """
+    parts = pointer.split("/")
+    return (
+        len(parts) >= 6
+        and parts[1] == "boxes"
+        and parts[3] == "valves"
+        and parts[5] == "calibration"
     )
 
 
