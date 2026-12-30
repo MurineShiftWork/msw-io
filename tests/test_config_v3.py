@@ -212,6 +212,20 @@ def test_setup1_s2_task_b_habituation_with_override(config):
     check_golden("setup-c__s2__task_b__habituation", run)
 
 
+def test_the_hash_covers_a_referenced_file_by_content_not_path(config):
+    from murineshiftwork.config.canonical import sha256_hex
+    from murineshiftwork.config.run import hash_view
+
+    run, _ = resolution_of(config, "setup-c", S2, PS, mode="habituation")
+    payload = run.model_dump(mode="json")
+    assert sha256_hex(hash_view(payload)) == run.payload_sha256
+    config_at = payload["devices"]["cams-1"]["groups"][0]["settings"]["config"]
+    config_at["file"] = "/elsewhere/device_configs/cameras/setup-c.cameras.yaml"
+    assert sha256_hex(hash_view(payload)) == run.payload_sha256
+    config_at["content"]["cameras"]["face"]["fps"] += 1
+    assert sha256_hex(hash_view(payload)) != run.payload_sha256
+
+
 def test_setup_a_refuses_task_b_without_cameras(config):
     with pytest.raises(RequirementError, match=r"\['cameras'\].*setup 'setup-a'"):
         run_of(config, "setup-a", S2, PS)
