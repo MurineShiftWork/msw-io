@@ -421,3 +421,51 @@ def test_parse_subject_fields_independent_of_tag_id():
     result = parse_subject("t004_m2045_A1_B2_C3")
     assert result["fields"] == ["A1", "B2", "C3"]
     assert result["tag_id"] == "A1"
+
+
+def test_subject_dir_builds_the_folder_name_from_the_fields():
+    from murineshiftwork.namespace import subject_dir
+
+    assert subject_dir("seq001", {"animal_id": "m0001", "tag_id": "007"}) == (
+        "seq001_m0001_007"
+    )
+    assert subject_dir("seq001", {"animal_id": "m0001", "project": "p"}) == (
+        "seq001_m0001"
+    )
+    built = subject_dir("t004", {"animal_id": "m2045", "tag_id": "4A7B"})
+    parsed = parse_subject(built)
+    assert (parsed["subject_id"], parsed["animal_id"], parsed["tag_id"]) == (
+        "t004",
+        "m2045",
+        "4A7B",
+    )
+
+
+@pytest.mark.parametrize(
+    ("fields", "match"),
+    [
+        (("seq_1", {"animal_id": "m0001"}), "subject_id 'seq_1' does not match"),
+        (("seq001", {"animal_id": "0001"}), "animal_id '0001' does not match"),
+        (("seq001", {"tag_id": "007"}), r"animal_id is required by namespace 4\.4"),
+        (("seq001", {"animal_id": "m1", "tag_id": "0_7"}), "tag_id '0_7' does not"),
+        (("seq001", {"animal_id": "m1", "tag_id": 7}), "tag_id 7 is not a string"),
+    ],
+)
+def test_subject_dir_refuses_a_bad_field(fields, match):
+    from murineshiftwork.namespace import subject_dir
+
+    with pytest.raises(ValueError, match=match):
+        subject_dir(*fields)
+
+
+def test_split_subject_dir_uses_the_rule_and_builds_back():
+    from murineshiftwork.namespace import split_subject_dir
+
+    assert split_subject_dir("seq001_m0001_007") == (
+        "seq001",
+        {"animal_id": "m0001", "tag_id": "007"},
+    )
+    assert split_subject_dir("seq001_m0001") == ("seq001", {"animal_id": "m0001"})
+    for name in ("t01_acute_m1_2", "seq001_m0001_007_x"):
+        with pytest.raises(ValueError, match="does not split by the subject_dir"):
+            split_subject_dir(name)

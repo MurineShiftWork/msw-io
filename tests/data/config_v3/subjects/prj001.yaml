@@ -1,9 +1,9 @@
 ---
 schema_version: 3
 subjects:
-  prj001_m0001:
+  prj001:
     id: sub-00000001
-    identity: {subject_id: prj001, registered: 2026-08-19T14:10:11, project: proj-a, experiment: exp-a, aliases: []}
+    identity: {animal_id: m0001, registered: 2026-08-19T14:10:11, project: proj-a, experiment: exp-a, aliases: []}
     settings:
       sound: {reward: {kind: tone, frequency_hz: 10000, duration_s: 0.1, amplitude: 0.1}}
       tasks:

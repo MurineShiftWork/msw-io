@@ -35,7 +35,9 @@ from murineshiftwork.namespace.paths import (
 )
 from murineshiftwork.namespace.paths import NAMESPACE_LEGACY as NAMESPACE_LEGACY
 from murineshiftwork.namespace.paths import NAMESPACE_V1 as NAMESPACE_V1
+from murineshiftwork.namespace.paths import SubjectDirRule as SubjectDirRule
 from murineshiftwork.namespace.paths import build_data_paths as build_data_paths
+from murineshiftwork.namespace.paths import check_subject_id as check_subject_id
 from murineshiftwork.namespace.paths import (
     generate_session_paths as generate_session_paths,
 )
@@ -45,3 +47,6 @@ from murineshiftwork.namespace.paths import (
     parse_session_basename as parse_session_basename,
 )
 from murineshiftwork.namespace.paths import parse_subject as parse_subject
+from murineshiftwork.namespace.paths import split_subject_dir as split_subject_dir
+from murineshiftwork.namespace.paths import subject_dir as subject_dir
+from murineshiftwork.namespace.paths import subject_dir_rule as subject_dir_rule

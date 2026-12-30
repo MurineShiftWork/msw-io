@@ -15,8 +15,12 @@ Two datetime precisions are supported for legacy compatibility:
 from __future__ import annotations
 
 import re
+import string
+from collections.abc import Mapping
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 # ---------------------------------------------------------------------------
 # Namespace versions (datetime precision formats)
@@ -48,6 +52,9 @@ _VERSION_RE = re.compile(r"^v(\d+)$")
 
 _MSW_BUILDER = None
 
+SPEC_PATH = Path(__file__).parent / "namespace.msw.yaml"
+"""The namespace spec in use: the one this package ships."""
+
 
 def get_msw_builder():
     """Return the module-level MSW NamespaceBuilder (lazy-loaded)."""
@@ -55,9 +62,7 @@ def get_msw_builder():
     if _MSW_BUILDER is None:
         from acquisition_namespace import NamespaceBuilder
 
-        _MSW_BUILDER = NamespaceBuilder.from_yaml(
-            Path(__file__).parent / "namespace.msw.yaml"
-        )
+        _MSW_BUILDER = NamespaceBuilder.from_yaml(SPEC_PATH)
     return _MSW_BUILDER
 
 
@@ -158,6 +163,160 @@ def make_subject(subject_id: str, animal_id: str, *extra_fields: str) -> str:
     subject = "_".join([subject_id, animal_id, *extra_fields])
     parse_subject(subject)
     return subject
+
+
+@dataclass(frozen=True)
+class SubjectDirRule:
+    """How the namespace in use names a subject's folder (its ``subject_dir`` block).
+
+    Attributes:
+        version: the namespace spec version.
+        key: the template field a config's subject key fills.
+        fields: the other fields, in template order, to whether each is required.
+        patterns: field (the key's included) to its validator pattern, if any.
+        builder: builds the folder name; None when the spec has no rule, and the
+            folder name is the key.
+        regex: splits a folder name into the fields; None without a rule.
+    """
+
+    version: str
+    key: str
+    fields: dict[str, bool]
+    patterns: dict[str, str]
+    builder: Any
+    regex: re.Pattern | None
+
+
+_SUBJECT_RULE: SubjectDirRule | None = None
+
+
+def subject_dir_rule() -> SubjectDirRule:
+    """The ``subject_dir`` rule of the namespace spec in use (lazy-loaded)."""
+    global _SUBJECT_RULE
+    if _SUBJECT_RULE is None:
+        import yaml
+        from acquisition_namespace import NamespaceBuilder
+
+        spec = yaml.safe_load(SPEC_PATH.read_text(encoding="utf-8"))
+        version = str(spec.get("version", ""))
+        validators = {
+            n: str(v["pattern"]) for n, v in (spec.get("validators") or {}).items()
+        }
+        block = spec.get("subject_dir")
+        if not block:
+            _SUBJECT_RULE = SubjectDirRule(version, "", {}, {}, None, None)
+            return _SUBJECT_RULE
+        key = block["key"]
+        optional = set(block.get("optional_fields") or [])
+        names = [f[1] for f in string.Formatter().parse(block["template"]) if f[1]]
+        if key not in names:
+            raise ValueError(
+                f"namespace {version}: subject_dir.key {key!r} is not a template field"
+            )
+        builder = NamespaceBuilder.from_dict(
+            {
+                "version": version,
+                "hierarchy": ["subject_dir"],
+                "levels": {
+                    "subject_dir": {
+                        k: block[k]
+                        for k in ("template", "regex", "optional_fields")
+                        if k in block
+                    }
+                },
+            }
+        )
+        _SUBJECT_RULE = SubjectDirRule(
+            version=version,
+            key=key,
+            fields={n: n not in optional for n in names if n != key},
+            patterns={n: validators[n] for n in names if n in validators},
+            builder=builder,
+            regex=re.compile(block["regex"]) if block.get("regex") else None,
+        )
+    return _SUBJECT_RULE
+
+
+def _check_field(rule: SubjectDirRule, name: str, value: Any) -> None:
+    if not isinstance(value, str):
+        raise ValueError(
+            f"{name} {value!r} is not a string; quote it (namespace {rule.version})"
+        )
+    pattern = rule.patterns.get(name)
+    if pattern is not None and not re.fullmatch(pattern, value):
+        raise ValueError(
+            f"{name} {value!r} does not match {pattern} (namespace {rule.version})"
+        )
+    _validate_path_component(value, name)
+
+
+def check_subject_id(key: str) -> str:
+    """Return ``key`` when the namespace in use accepts it as a subject key.
+
+    Raises:
+        ValueError: the key does not match the key field's pattern, or is not a
+            safe path component.
+    """
+    rule = subject_dir_rule()
+    _check_field(rule, rule.key or "subject key", key)
+    return key
+
+
+def subject_dir(key: str, fields: Mapping[str, Any]) -> str:
+    """Build a subject's folder name from its key and identity fields with the rule
+    of the namespace in use (:func:`subject_dir_rule`).
+
+    ``fields`` may hold more than the rule uses (a subject's whole identity); only
+    the rule's fields are read. An absent optional field is dropped with its
+    ``_``. Without a rule in the spec the folder name is the key.
+
+    Raises:
+        ValueError: the key or a field is not a string, does not match its pattern,
+            or a required field is missing; names the field and the namespace.
+    """
+    rule = subject_dir_rule()
+    check_subject_id(key)
+    if rule.builder is None:
+        return key
+    values = {rule.key: key}
+    for name, required in rule.fields.items():
+        value = fields.get(name)
+        if value is None:
+            if required:
+                raise ValueError(f"{name} is required by namespace {rule.version}")
+            continue
+        _check_field(rule, name, value)
+        values[name] = value
+    return rule.builder.build_path("subject_dir", values)
+
+
+def split_subject_dir(name: str) -> tuple[str, dict[str, str]]:
+    """Split a folder name into the subject key and its identity fields with the
+    rule of the namespace in use; the rule must build ``name`` back from them.
+    Without a rule the key is the name and there are no fields.
+
+    Raises:
+        ValueError: the name does not match the rule, or does not build back.
+    """
+    rule = subject_dir_rule()
+    if rule.regex is None:
+        check_subject_id(name)
+        return name, {}
+    match = rule.regex.fullmatch(name)
+    if match is None:
+        raise ValueError(
+            f"{name!r} does not split by the subject_dir rule of namespace "
+            f"{rule.version} ({rule.builder.spec.levels['subject_dir'].template})"
+        )
+    groups = {k: v for k, v in match.groupdict().items() if v is not None}
+    key = groups.pop(rule.key)
+    built = subject_dir(key, groups)
+    if built != name:
+        raise ValueError(
+            f"{name!r}: the subject_dir rule of namespace {rule.version} builds "
+            f"{built!r} from its fields"
+        )
+    return key, groups
 
 
 # ---------------------------------------------------------------------------

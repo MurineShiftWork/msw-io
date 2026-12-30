@@ -36,6 +36,35 @@ A typical subject directory looks like:
 The *session directory* (innermost) is what `load_session` accepts.
 The *acquisition container* is what `load_acquisition` accepts.
 
+### Subject folder names
+
+The namespace spec in use (`namespace.msw.yaml`, shipped with this package) decides
+how a subject's folder is named. Its `subject_dir` block names the template field
+the config's subject key fills (`key`), and the template's other fields are the
+subject's identity fields: each is checked with the validator of the same name, and
+those in `optional_fields` may be absent (dropped with the `_` before them). Spec
+4.4 declares `{subject_id}_{animal_id}_{tag_id}` with `tag_id` optional. A spec
+without the block declares no fields: the folder name is the key. `levels.subject`
+keeps its permissive pattern, so folder names written before, including ones the
+rule cannot build, still read.
+
+In a schema 3 config a subject is defined once, as `subjects.<subject_id>`; a
+`subject_id` field is refused. The fields the namespace declares are written under
+`identity:` as strings, so a tag keeps its leading zeros. They sit there rather
+than beside `settings` because `identity` already holds what names the animal: no
+later file, `-f` file or `-ts` may change it, and runs copy it to `run.json`
+verbatim. The folder name is computed when needed (`subject_dir()`,
+`config.subject_dir_of()`) and never stored, so the config cannot drift from it.
+`split_subject_dir()` splits an existing folder name with the same rule and checks
+that it builds back. A test subject (key starting with `_`) carries none of the
+fields; its folder name is its key.
+
+`find_subject()` (`murineshiftwork.config`) selects a subject by its key, its
+folder name or one of `identity.aliases`. Each name selects exactly one subject:
+keys are unique, a folder name starts with its key, and an alias that names
+another subject is refused when the config loads. Identity fields need not be
+unique: one animal may be studied under two subject ids.
+
 ## Artifact formats
 
 msw-io supports three on-disk formats, detected automatically:

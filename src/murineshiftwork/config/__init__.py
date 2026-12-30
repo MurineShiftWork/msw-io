@@ -5,9 +5,7 @@ Typical use::
     from murineshiftwork.config import RunRequest, load_config, resolve
 
     config = load_config("path/to/config", source=RunSource(revision="<commit>"))
-    request = RunRequest.session(
-        "a", "abc002_m0002", "task-a", sets=["barcode.bits=20"]
-    )
+    request = RunRequest.session("a", "abc002", "task-a", sets=["barcode.bits=20"])
     run, provenance = resolve(config, request, package_defaults=defaults)
     payload = run.to_json()  # send to the executing host
     same = ResolvedRun.from_json(payload)  # checks versions and the content hash
@@ -72,6 +70,7 @@ from murineshiftwork.config.models import (
     Task,
     Valve,
     state_revision,
+    subject_dir_of,
 )
 from murineshiftwork.config.provenance import (
     ESSENTIAL_PARAMETERS,
@@ -114,6 +113,7 @@ from murineshiftwork.config.settings import (
     level_problems,
 )
 from murineshiftwork.config.strict_yaml import load_yaml
+from murineshiftwork.config.subjects import SubjectMatch, find_subject, subject_names
 
 __all__ = [
     "DEVICE_TYPES",
@@ -167,6 +167,7 @@ __all__ = [
     "Settings",
     "Setup",
     "Subject",
+    "SubjectMatch",
     "SubjectState",
     "Task",
     "TaskRef",
@@ -186,6 +187,9 @@ __all__ = [
     "schema_text",
     "sha256_hex",
     "state_revision",
+    "subject_dir_of",
+    "find_subject",
+    "subject_names",
     "payload_leaves",
     "parse_set",
     "ESSENTIAL_PARAMETERS",

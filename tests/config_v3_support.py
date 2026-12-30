@@ -26,8 +26,8 @@ TREE = DATA / "config_v3"
 GOLDEN = DATA / "config_v3_golden"
 
 RUN_ID = "00000000-0000-4000-8000-000000000001"
-S1 = "prj001_m0001"
-S2 = "prj002_m0002"
+S1 = "prj001"
+S2 = "prj002"
 PS = "task_b"
 
 # Pinned so payload hashes do not change with the installed msw-io version.

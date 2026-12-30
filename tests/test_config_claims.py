@@ -180,7 +180,7 @@ def test_run_records_the_claimants_it_used():
     assert with_cams.packages["msw-rce"] == "0.0.0"
     assert with_cams.claims_sha256 == run_claims_sha256([RCE_CLAIM])
     # a run without a camera device uses no plugin claim
-    no_cams = run_of(config, "setup-a", "prj001_m0001", "task_a")
+    no_cams = run_of(config, "setup-a", "prj001", "task_a")
     assert "msw-rce" not in no_cams.packages
     assert no_cams.claims_sha256 == run_claims_sha256([])
     assert no_cams.claims_sha256 != with_cams.claims_sha256

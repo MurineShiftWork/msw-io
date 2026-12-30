@@ -102,7 +102,7 @@ def test_acquisition_shapes(tmp_path, old, new, task_version):
     )
     am = _manifest(acq, "acquisition_manifest.yaml")
     assert am["acquisition_name"] == new
-    assert am["msw_namespace_version"] == "4.3"
+    assert am["msw_namespace_version"] == "4.4"
     assert (am.get("metadata") or {}).get("task_version") == task_version
     sm = _manifest(root / SUB / dt, "session_manifest.yaml")
     assert [a["basename"] for a in sm["acquisitions"]] == [new]
@@ -129,7 +129,7 @@ def test_existing_manifests_are_updated(tmp_path):
     assert am["metadata"] == {"task_version": 2, "source": "namespace_migration"}
     sm = _manifest(root / SUB / dt, "session_manifest.yaml")
     assert sm["acquisitions"] == [{"basename": new}]
-    assert sm["msw_namespace_version"] == "4.3"
+    assert sm["msw_namespace_version"] == "4.4"
 
 
 def test_no_create_manifests(tmp_path):
