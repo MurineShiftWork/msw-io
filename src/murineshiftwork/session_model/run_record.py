@@ -97,7 +97,12 @@ class BoundRecord(VersionedFile):
         packages: distribution name to version on the executing host.
         device_nodes: device name to the node bind found (from ``port_by_path``).
         paths: path name to its expanded value on this host.
-        services: service name to the endpoint used.
+        services: service name to the endpoint used; a camera agent as
+            ``camera_agents.<agent>``.
+        endpoints: each host key that supplied an endpoint
+            (``services.<service>.url``, ``services.camera_agents.<agent>.url``)
+            to where it came from: ``host file`` or ``cli:--host-set``. Added in
+            1.1.
         secrets: secret name to the kind of definition that supplied it
             (``file``, ``env``); never the value.
         valves: valve name to what dosing used: the calibration's pointer into
@@ -107,7 +112,7 @@ class BoundRecord(VersionedFile):
     """
 
     model: Literal["msw.bound_run"] = "msw.bound_run"
-    schema_version: str = "1.0"
+    schema_version: str = "1.1"
     run_id: UuidStr
     payload_sha256: str
     bound_at: AwareDatetime
@@ -116,6 +121,7 @@ class BoundRecord(VersionedFile):
     device_nodes: dict[str, str] = Field(default_factory=dict)
     paths: dict[str, str] = Field(default_factory=dict)
     services: dict[str, str] = Field(default_factory=dict)
+    endpoints: dict[str, str] = Field(default_factory=dict)
     secrets: dict[str, str] = Field(default_factory=dict)
     valves: dict[str, dict[str, Any]] = Field(default_factory=dict)
     settings_patch: list[dict[str, Any]] = Field(default_factory=list)

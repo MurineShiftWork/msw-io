@@ -368,6 +368,8 @@ def test_bound_record_round_trips_with_a_stable_hash():
         bound_at=T0,
         packages={"msw-io": "2.0.0"},
         device_nodes={"bpod-a": "COM3"},
+        services={"camera_agents.agent-a": "http://agent-a.example.invalid/api/v1"},
+        endpoints={"services.camera_agents.agent-a.url": "host file"},
         secrets={"service_token": "file"},
         valves={
             "1": {"calibration": "/boxes/box-a/valves/1/calibration", "open_s": 0.05}
