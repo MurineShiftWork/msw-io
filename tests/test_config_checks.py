@@ -28,10 +28,12 @@ from murineshiftwork.config import (
     RunSource,
     UnknownNameError,
     UnresolvedReferenceError,
+    find_subject,
     load_config,
     merge_fragments,
     new_entity_id,
     resolve,
+    subject_dir_of,
 )
 from murineshiftwork.config.resolve import check_reference, file_reference_loader
 
@@ -254,9 +256,7 @@ def test_misspelled_task_block_is_refused(tmp_path):
         "task_a: {curriculum: {enabled: false}}",
         "task_aa: {curriculum: {enabled: false}}",
     )
-    with pytest.raises(
-        UnknownNameError, match=r"subjects\.prj002_m0002\.settings.*task_aa"
-    ):
+    with pytest.raises(UnknownNameError, match=r"subjects\.prj002\.settings.*task_aa"):
         run_of(load_config(cfg), "setup-c", S2, PS)
 
 
@@ -386,18 +386,24 @@ def test_new_entity_ids_validate(kind):
     assert new_entity_id(kind) != entity_id
 
 
-@pytest.mark.parametrize("key", ["abcX1", "m1", "abc001-m0001", "abc001_0001"])
-def test_non_compliant_subject_key_is_refused(key):
+@pytest.mark.parametrize("key", ["abc-1", "1abc", "abc", "abc001-m0001", "abc001_0001"])
+def test_a_key_that_is_no_subject_id_is_refused(key):
     fragment = {"schema_version": 3, "subjects": {key: {}}}
-    with pytest.raises(ConfigValidationError, match="not namespace compliant"):
+    with pytest.raises(ConfigValidationError, match="is not a subject id"):
         merge_fragments([("f", fragment)])
 
 
-@pytest.mark.parametrize("key", ["abc001_m0001_001", "abc003_m0003", "_test_subject"])
-def test_compliant_and_test_subject_keys_load(key):
-    body = (
-        {} if key.startswith("_") else {"identity": {"subject_id": key.split("_")[0]}}
-    )
+def test_a_folder_name_as_key_is_refused_with_the_fields_to_write():
+    fragment = {"schema_version": 3, "subjects": {"abc001_m0001_001": {}}}
+    with pytest.raises(ConfigValidationError) as err:
+        merge_fragments([("f", fragment)])
+    assert "is a folder name; the key is the subject id: abc001: " in str(err.value)
+    assert "animal_id: m0001, tag_id: '001'" in str(err.value)
+
+
+@pytest.mark.parametrize("key", ["abc001", "abc003", "_test_subject"])
+def test_subject_ids_and_test_subject_keys_load(key):
+    body = {} if key.startswith("_") else {"identity": {"animal_id": "m0001"}}
     loaded = merge_fragments([("f", {"schema_version": 3, "subjects": {key: body}})])
     assert key in loaded.document.subjects
 
@@ -436,34 +442,115 @@ def _subject(key, identity):
     return [("f", {"schema_version": 3, "subjects": {key: {"identity": identity}}})]
 
 
-def test_identity_ids_load_and_reach_the_document():
-    identity = {"subject_id": "abc012", "ear_tag": "XYZ-2000345", "rfid": "900000678"}
-    loaded = merge_fragments(_subject("abc012_m2000345_678", identity))
-    got = loaded.document.subjects["abc012_m2000345_678"].identity
-    assert (got.subject_id, got.ear_tag, got.rfid) == (
-        "abc012",
+def test_identity_ids_load_and_build_the_folder_name():
+    identity = {
+        "animal_id": "m2000345",
+        "tag_id": "078",
+        "ear_tag": "XYZ-2000345",
+        "rfid": "900000078",
+    }
+    loaded = merge_fragments(_subject("abc012", identity))
+    got = loaded.document.subjects["abc012"].identity
+    assert (got.animal_id, got.tag_id, got.ear_tag, got.rfid) == (
+        "m2000345",
+        "078",
         "XYZ-2000345",
-        "900000678",
+        "900000078",
     )
+    assert subject_dir_of("abc012", got) == "abc012_m2000345_078"
+    del identity["tag_id"], identity["rfid"]
+    got = merge_fragments(_subject("abc012", identity)).document.subjects["abc012"]
+    assert subject_dir_of("abc012", got.identity) == "abc012_m2000345"
 
 
 @pytest.mark.parametrize(
     ("identity", "match"),
     [
-        ({}, "subject_id is required"),
-        ({"subject_id": "abc013"}, "does not match the key's 'abc012'"),
-        ({"subject_id": "abc012", "ear_tag": "XYZ-2000346"}, "animal number '2000345'"),
-        ({"subject_id": "abc012", "rfid": "900000679"}, "tag '678'"),
+        ({}, "identity.animal_id is required"),
+        ({"animal_id": "2000345"}, "animal_id '2000345' does not match"),
+        ({"animal_id": "m2000345", "tag_id": "07_8"}, "tag_id '07_8' does not match"),
+        ({"animal_id": "m2000345", "tag_id": 78}, "tag_id 78 is not a string"),
+        (
+            {"animal_id": "m2000345", "subject_id": "abc012"},
+            "subject_id: the subject's key is its subject id; remove the field",
+        ),
+        (
+            {"animal_id": "m2000345", "ear_tag": "XYZ-2000346"},
+            "animal number '2000345'",
+        ),
+        (
+            {"animal_id": "m2000345", "tag_id": "078", "rfid": "900000079"},
+            "tag '078'",
+        ),
     ],
 )
-def test_identity_must_agree_with_the_key(identity, match):
+def test_identity_fields_are_checked(identity, match):
     with pytest.raises(ConfigValidationError, match=match):
-        merge_fragments(_subject("abc012_m2000345_678", identity))
+        merge_fragments(_subject("abc012", identity))
 
 
-def test_test_subjects_need_no_ids():
+def test_a_subject_id_field_in_the_entry_is_refused():
+    fragment = {
+        "schema_version": 3,
+        "subjects": {"abc012": {"subject_id": "abc012", "identity": {}}},
+    }
+    with pytest.raises(ConfigValidationError, match="key is its subject id"):
+        merge_fragments([("f", fragment)])
+
+
+def test_test_subjects_need_no_ids_and_carry_none():
     loaded = merge_fragments(_subject("_bench", {}))
-    assert loaded.document.subjects["_bench"].identity.subject_id is None
+    assert loaded.document.subjects["_bench"].identity.animal_id is None
+    with pytest.raises(ConfigValidationError, match="a test subject has no animal_id"):
+        merge_fragments(_subject("_bench", {"animal_id": "m1"}))
+
+
+def _subjects(**entries):
+    return [("f", {"schema_version": 3, "subjects": entries})]
+
+
+@pytest.mark.parametrize("alias", ["abc002", "abc002_m0002", "x-1"])
+def test_an_alias_naming_another_subject_is_refused(alias):
+    entries = {
+        "abc001": {"identity": {"animal_id": "m0001", "aliases": [alias]}},
+        "abc002": {"identity": {"animal_id": "m0002", "aliases": ["x-1"]}},
+    }
+    with pytest.raises(ConfigValidationError, match=f"alias '{alias}' already names"):
+        merge_fragments(_subjects(**entries))
+
+
+def test_animal_and_tag_ids_need_not_be_unique():
+    same = {"animal_id": "m0001", "tag_id": "001"}
+    loaded = merge_fragments(
+        _subjects(abc001={"identity": same}, abc002={"identity": same})
+    )
+    assert set(loaded.document.subjects) == {"abc001", "abc002"}
+
+
+def test_find_subject_by_key_folder_name_or_alias():
+    entries = {
+        "abc001": {
+            "identity": {"animal_id": "m0001", "tag_id": "001", "aliases": ["a1"]}
+        },
+        "_bench": {},
+    }
+    subjects = merge_fragments(_subjects(**entries)).document.subjects
+    found = [
+        find_subject(subjects, name)
+        for name in ("abc001", "abc001_m0001_001", "a1", "_bench")
+    ]
+    assert [(m.key, m.folder, m.kind) for m in found] == [
+        ("abc001", "abc001_m0001_001", "key"),
+        ("abc001", "abc001_m0001_001", "folder"),
+        ("abc001", "abc001_m0001_001", "alias"),
+        ("_bench", "_bench", "key"),
+    ]
+    with pytest.raises(
+        UnknownNameError,
+        match=r"no subject 'abc001_m0001_002' .*"
+        r"nearest: abc001 \(abc001_m0001_001\)",
+    ):
+        find_subject(subjects, "abc001_m0001_002")
 
 
 @pytest.mark.parametrize(

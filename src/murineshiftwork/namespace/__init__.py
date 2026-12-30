@@ -45,3 +45,4 @@ from murineshiftwork.namespace.paths import (
     parse_session_basename as parse_session_basename,
 )
 from murineshiftwork.namespace.paths import parse_subject as parse_subject
+from murineshiftwork.namespace.paths import subject_dir as subject_dir

@@ -421,3 +421,33 @@ def test_parse_subject_fields_independent_of_tag_id():
     result = parse_subject("t004_m2045_A1_B2_C3")
     assert result["fields"] == ["A1", "B2", "C3"]
     assert result["tag_id"] == "A1"
+
+
+def test_subject_dir_builds_the_folder_name_from_the_fields():
+    from murineshiftwork.namespace import subject_dir
+
+    assert subject_dir("seq001", "m0001", "007") == "seq001_m0001_007"
+    assert subject_dir("seq001", "m0001") == "seq001_m0001"
+    built = subject_dir("t004", "m2045", "4A7B")
+    parsed = parse_subject(built)
+    assert (parsed["subject_id"], parsed["animal_id"], parsed["tag_id"]) == (
+        "t004",
+        "m2045",
+        "4A7B",
+    )
+
+
+@pytest.mark.parametrize(
+    ("fields", "match"),
+    [
+        (("seq_1", "m0001"), "subject_id 'seq_1' does not match"),
+        (("seq001", "0001"), "animal_id '0001' does not match"),
+        (("seq001", "m0001", "0_7"), "tag_id '0_7' does not match"),
+        (("seq001", "m0001", 7), "tag_id 7 is not a string"),
+    ],
+)
+def test_subject_dir_refuses_a_bad_field(fields, match):
+    from murineshiftwork.namespace import subject_dir
+
+    with pytest.raises(ValueError, match=match):
+        subject_dir(*fields)

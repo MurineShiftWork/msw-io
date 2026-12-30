@@ -56,19 +56,35 @@ def check_entity_id(value: str, kind: EntityKind) -> str:
 
 
 def check_subject_key(key: str) -> str:
-    """Return ``key`` when it is a namespace-compliant subject id or a test subject.
+    """Return ``key`` when it is a subject id (``seq001``) or a test subject (``_x``).
+
+    The key of ``subjects.<key>`` is the subject's id and the only place it is
+    written; the folder name is built from it and the identity fields
+    (:func:`murineshiftwork.namespace.paths.subject_dir`).
 
     Raises:
-        ValueError: with the namespace parser's reason, when it is neither.
+        ValueError: naming the key, with the fields to write when the key is a whole
+            folder name (``seq001_m0001_001``).
     """
     if key.startswith("_"):
         return key
-    from murineshiftwork.namespace.paths import parse_subject
+    from murineshiftwork.namespace.paths import get_msw_builder, parse_subject
 
     try:
-        parse_subject(key)
-    except ValueError as exc:
+        get_msw_builder().validate_field("subject_id", key)
+    except ValueError:
+        pass
+    else:
+        return key
+    try:
+        parsed = parse_subject(key)
+    except ValueError:
         raise ValueError(
-            f"subject key {key!r} is not namespace compliant: {exc}"
-        ) from exc
-    return key
+            f"subject key {key!r} is not a subject id (letters then digits, e.g. "
+            "seq001) or a test subject (_name)"
+        ) from None
+    tag = f", tag_id: {parsed['tag_id']!r}" if parsed["tag_id"] else ""
+    raise ValueError(
+        f"subject key {key!r} is a folder name; the key is the subject id: "
+        f"{parsed['subject_id']}: {{identity: {{animal_id: {parsed['animal_id']}{tag}}}}}"
+    )

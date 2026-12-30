@@ -36,6 +36,28 @@ A typical subject directory looks like:
 The *session directory* (innermost) is what `load_session` accepts.
 The *acquisition container* is what `load_acquisition` accepts.
 
+### Subject folder names
+
+Since spec 4.4 a subject's folder name is built from fields by the spec's
+`subject_dir` rule, `{subject_id}_{animal_id}_{tag_id}`, where an absent `tag_id`
+is dropped with its `_` (`subject_dir()` in `namespace.paths`). Each field is
+checked with its validator and is a string, so a tag keeps its leading zeros.
+
+In a schema 3 config the subject is defined once, as `subjects.<subject_id>`; the
+key is the subject id and a `subject_id` field is refused. `identity.animal_id`
+(required) and `identity.tag_id` (optional) are identity keys: no later file, `-f`
+file or `-ts` may change them. The folder name is computed when needed and never
+stored, so the config cannot drift from it. `levels.subject` keeps its permissive
+pattern: folder names written before 4.4, including ones the rule cannot build,
+still read. A test subject (key starting with `_`) has no fields; its folder name
+is its key.
+
+`find_subject()` (`murineshiftwork.config`) selects a subject by its key, its
+folder name or one of `identity.aliases`. Each name selects exactly one subject:
+keys are unique, a folder name starts with its key, and an alias that names
+another subject is refused when the config loads. `animal_id` and `tag_id` need
+not be unique: one animal may be studied under two subject ids.
+
 ## Artifact formats
 
 msw-io supports three on-disk formats, detected automatically:

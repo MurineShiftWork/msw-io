@@ -49,7 +49,7 @@ def test_every_problem_is_collected_with_file_and_line(tmp_path):
     root = _copy(tmp_path)
     (root / "setups" / "broken.yaml").write_text("schema_version: 3\nsetups: [\n")
     (root / "setups" / "old.yaml").write_text("schema_version: 2\nsetups: {}\n")
-    subject = root / "subjects" / "prj001_m0001.yaml"
+    subject = root / "subjects" / "prj001.yaml"
     text = subject.read_text().replace(
         "      sound:", "      barcode: {bits: 8}\n      sound:"
     )

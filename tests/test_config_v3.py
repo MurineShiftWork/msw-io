@@ -242,7 +242,7 @@ def test_payload_has_no_file_references(config):
     ("setup", "subject", "mode", "match"),
     [
         ("nosuch", S1, None, "unknown setup"),
-        ("setup-a", "prj009_m0009", None, "unknown subject"),
+        ("setup-a", "prj009", None, "unknown subject"),
         ("setup-a", S1, "nosuch", "no mode 'nosuch'"),
     ],
 )

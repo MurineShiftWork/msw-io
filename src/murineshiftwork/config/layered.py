@@ -71,8 +71,8 @@ run replaces what the tree holds.
 **What no later file may override.**
 
 - Identity keys, the names and ids a run selects by (:func:`is_identity`): an
-  entity's ``id``, a setup's ``machine``, a subject's ``identity.subject_id``,
-  ``animal_id``, ``ear_tag`` and ``rfid``.
+  entity's ``id``, a setup's ``machine``, a subject's ``identity.animal_id``,
+  ``tag_id``, ``ear_tag`` and ``rfid`` (the subject id is the subject's key).
 - Valve calibrations (:func:`is_calibration`): only a state source may replace
   them.
 - Service endpoints, tokens and secret references under a machine's ``services``:
@@ -211,8 +211,9 @@ _NOT_IN_OWNER: Final = frozenset(
     {"tasks", "procedures", "modes", "mode", "presets", "preset"}
 )
 
-IDENTITY_FIELDS: Final = frozenset({"subject_id", "animal_id", "ear_tag", "rfid"})
-"""Fields of a subject's ``identity`` that name the animal."""
+IDENTITY_FIELDS: Final = frozenset({"animal_id", "tag_id", "ear_tag", "rfid"})
+"""Fields of a subject's ``identity`` that name the animal; with the key they build
+the subject's folder name, so no later file may change them."""
 
 BundleEntryKind = Literal["fragment", "state", "reference"]
 """What a source bundle entry is: a config fragment, measured state (read as a

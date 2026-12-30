@@ -160,6 +160,56 @@ def make_subject(subject_id: str, animal_id: str, *extra_fields: str) -> str:
     return subject
 
 
+_SUBJECT_DIR_BUILDER = None
+
+SUBJECT_DIR_FIELDS: tuple[str, ...] = ("subject_id", "animal_id", "tag_id")
+"""The fields a subject's folder name is built from, in order (spec 4.4)."""
+
+
+def _subject_dir_builder():
+    """A builder for the spec's ``subject_dir`` rule (lazy-loaded)."""
+    global _SUBJECT_DIR_BUILDER
+    if _SUBJECT_DIR_BUILDER is None:
+        import yaml
+        from acquisition_namespace import NamespaceBuilder
+
+        path = Path(__file__).parent / "namespace.msw.yaml"
+        spec = yaml.safe_load(path.read_text(encoding="utf-8"))
+        _SUBJECT_DIR_BUILDER = NamespaceBuilder.from_dict(
+            {
+                "version": spec["version"],
+                "hierarchy": ["subject_dir"],
+                "levels": {"subject_dir": spec["subject_dir"]},
+            }
+        )
+    return _SUBJECT_DIR_BUILDER
+
+
+def subject_dir(subject_id: str, animal_id: str, tag_id: str | None = None) -> str:
+    """Build a subject's folder name from its fields with the spec's rule (v4.4).
+
+    ``subject_id_animal_id[_tag_id]``: an absent ``tag_id`` is dropped with its
+    ``_``. Each field is checked with its validator; values are strings, so a tag
+    keeps its leading zeros.
+
+    Raises:
+        ValueError: a field is not a string or does not match its pattern.
+    """
+    builder = get_msw_builder()
+    values = {"subject_id": subject_id, "animal_id": animal_id}
+    if tag_id is not None:
+        values["tag_id"] = tag_id
+    for name, value in values.items():
+        if not isinstance(value, str):
+            raise ValueError(f"{name} {value!r} is not a string; quote it in YAML")
+        try:
+            builder.validate_field(name, value)
+        except ValueError:
+            pattern = builder.spec.validators[name].pattern
+            raise ValueError(f"{name} {value!r} does not match {pattern}") from None
+    return _subject_dir_builder().build_path("subject_dir", values)
+
+
 # ---------------------------------------------------------------------------
 # Parsing
 

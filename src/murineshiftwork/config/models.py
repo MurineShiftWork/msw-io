@@ -34,6 +34,7 @@ Entities and subjects carry an optional generated ``id`` (see
 
 from __future__ import annotations
 
+import contextlib
 import re
 from collections.abc import Iterator, Mapping
 from datetime import UTC, date, datetime, timedelta
@@ -412,23 +413,44 @@ class Procedure(_Strict):
 class Identity(BaseModel):
     """Who a subject is; fields beyond these are kept as given.
 
-    ``subject_id`` is the lab's id for the animal (``abc012``), the id a colony
-    registry matches on; ``ear_tag`` and ``rfid`` are its physical
-    tags, when known. The subject key (the namespace tag, ``abc012_m2000345_678``)
-    names folders; these name the animal. Every subject but a test subject
-    (key starting with ``_``) sets ``subject_id``, and all three must agree with
-    the key (:func:`check_identity`).
+    The subject's id is its key (``subjects.seq001``), written nowhere else: a
+    ``subject_id`` field here is refused. ``animal_id`` is the animal's registry id
+    (``m0001``) and ``tag_id`` its physical tag (``001``), both strings, so a tag
+    keeps its leading zeros. With the key they build the subject's folder name
+    (``seq001_m0001_001``, :func:`subject_dir_of`). ``ear_tag`` and ``rfid`` are
+    the animal's tags as read, when known. Every subject but a test subject (key
+    starting with ``_``) sets ``animal_id`` (:func:`check_identity`). ``aliases``
+    are further names ``msw run -s`` accepts for the subject.
     """
 
     model_config = ConfigDict(extra="allow")
 
-    subject_id: str | None = None
+    animal_id: str | None = None
+    tag_id: str | None = None
     ear_tag: str | None = None
     rfid: str | None = None
     registered: IsoTimestamp | None = None
     project: str | None = None
     experiment: str | None = None
     aliases: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _no_subject_id(cls, data: Any) -> Any:
+        if isinstance(data, Mapping) and "subject_id" in data:
+            raise ValueError(
+                "subject_id: the subject's key is its subject id; remove the field"
+            )
+        return data
+
+    @field_validator("animal_id", "tag_id", "ear_tag", "rfid", mode="before")
+    @classmethod
+    def _text(cls, value: Any, info: Any) -> Any:
+        if value is not None and not isinstance(value, str):
+            raise ValueError(
+                f"{info.field_name} {value!r} is not a string; quote it ('{value}')"
+            )
+        return value
 
 
 class StateMarker(_Strict):
@@ -484,43 +506,59 @@ def state_revision(state: Mapping[str, Any]) -> str:
 
 
 def check_identity(key: str, identity: Identity) -> None:
-    """Check a subject's ids against its key.
+    """Check a subject's identity fields against the spec and its key.
 
-    A test subject (``_`` prefix) is exempt. Otherwise ``subject_id`` is
-    required and must equal the key's first token; ``ear_tag``, when set, must
-    end with the digits of the key's animal id; ``rfid``, when set and the key
-    has a tag token, must end with it.
+    A test subject (``_`` prefix) has no fields: its folder name is its key.
+    Otherwise ``animal_id`` is required, ``animal_id`` and ``tag_id`` must match
+    the namespace patterns, ``ear_tag``, when set, must end with the animal id's
+    digits, and ``rfid``, when set with a ``tag_id``, must end with the tag.
 
     Raises:
         ValueError: naming the subject and the field that disagrees.
     """
     if key.startswith("_"):
+        given = [f for f in ("animal_id", "tag_id") if getattr(identity, f)]
+        if given:
+            raise ValueError(
+                f"subject {key!r}: a test subject has no {' or '.join(given)}; "
+                "its folder name is its key"
+            )
         return
-    from murineshiftwork.namespace.paths import parse_subject
-
-    parsed = parse_subject(key)
-    if not identity.subject_id:
-        raise ValueError(
-            f"subject {key!r}: identity.subject_id is required "
-            f"(the lab id, here {parsed['subject_id']!r})"
-        )
-    if identity.subject_id != parsed["subject_id"]:
-        raise ValueError(
-            f"subject {key!r}: identity.subject_id {identity.subject_id!r} does "
-            f"not match the key's {parsed['subject_id']!r}"
-        )
-    digits = re.sub(r"\D", "", parsed["animal_id"])
+    if not identity.animal_id:
+        raise ValueError(f"subject {key!r}: identity.animal_id is required")
+    try:
+        subject_dir_of(key, identity)
+    except ValueError as exc:
+        raise ValueError(f"subject {key!r}: identity.{exc}") from None
+    digits = re.sub(r"\D", "", identity.animal_id)
     if identity.ear_tag and not re.sub(r"\D", "", identity.ear_tag).endswith(digits):
         raise ValueError(
             f"subject {key!r}: identity.ear_tag {identity.ear_tag!r} does not end "
-            f"with the key's animal number {digits!r}"
+            f"with the animal number {digits!r}"
         )
-    tag = parsed["tag_id"]
+    tag = identity.tag_id
     if identity.rfid and tag and not identity.rfid.endswith(tag):
         raise ValueError(
             f"subject {key!r}: identity.rfid {identity.rfid!r} does not end with "
-            f"the key's tag {tag!r}"
+            f"the tag {tag!r}"
         )
+
+
+def subject_dir_of(key: str, identity: Identity) -> str:
+    """The subject's folder name: its key for a test subject, else built from the
+    key (the subject id) and the identity fields with the namespace rule
+    (:func:`murineshiftwork.namespace.paths.subject_dir`).
+
+    Raises:
+        ValueError: a field is missing or does not match its pattern.
+    """
+    if key.startswith("_"):
+        return key
+    from murineshiftwork.namespace.paths import subject_dir
+
+    if not identity.animal_id:
+        raise ValueError(f"subject {key!r}: identity.animal_id is required")
+    return subject_dir(key, identity.animal_id, identity.tag_id)
 
 
 def _at(where: str, settings: Mapping[str, Any], level: str) -> list[str]:
@@ -534,6 +572,37 @@ class Subject(_Strict):
     identity: Identity = Field(default_factory=Identity)
     settings: Settings = Field(default_factory=dict)
     state: SubjectState = Field(default_factory=SubjectState)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _no_subject_id(cls, data: Any) -> Any:
+        if isinstance(data, Mapping) and "subject_id" in data:
+            raise ValueError(
+                "subject_id: the subject's key is its subject id; remove the field"
+            )
+        return data
+
+
+def check_aliases(subjects: Mapping[str, Subject]) -> None:
+    """Refuse an alias that is another subject's key, folder name or alias: every
+    name ``msw run -s`` accepts names exactly one subject.
+
+    Raises:
+        ValueError: naming the alias and both subjects.
+    """
+    owner: dict[str, str] = {}
+    for key, subject in subjects.items():
+        owner[key] = key
+        with contextlib.suppress(ValueError):  # check_identity names it
+            owner.setdefault(subject_dir_of(key, subject.identity), key)
+    for key, subject in subjects.items():
+        for alias in subject.identity.aliases:
+            other = owner.get(alias)
+            if other is not None and other != key:
+                raise ValueError(
+                    f"subject {key!r}: alias {alias!r} already names subject {other!r}"
+                )
+            owner[alias] = key
 
 
 SERVICE_HOST_KEYS: Final = frozenset({"url", "token"})
@@ -561,9 +630,9 @@ def endpoint_keys(value: Any, path: str) -> Iterator[str]:
 class ConfigDocument(_Strict):
     """The merged config: every file is a fragment of one document of this shape.
 
-    Subject keys must be namespace-compliant subject ids (test subjects starting
-    with ``_`` aside), and ids are unique across machines, devices, boxes, setups
-    and subjects.
+    Subject keys are subject ids (test subjects starting with ``_`` aside), every
+    name ``msw run -s`` accepts names one subject (:func:`check_aliases`), and ids
+    are unique across machines, devices, boxes, setups and subjects.
     """
 
     schema_version: Literal[3] = SCHEMA_VERSION
@@ -579,6 +648,7 @@ class ConfigDocument(_Strict):
         for key, subject in value.items():
             check_subject_key(key)
             check_identity(key, subject.identity)
+        check_aliases(value)
         return value
 
     @model_validator(mode="after")

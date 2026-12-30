@@ -1,4 +1,4 @@
-version: "4.3"
+version: "4.4"
 description: "MSW acquisition namespace: subject > session > acquisition > file."
 hierarchy:
   - subject
@@ -7,7 +7,7 @@ hierarchy:
   - file
 optional_levels: []
 
-# Subject field validators: used by parse_subject / make_subject.
+# Subject field validators: used by parse_subject / make_subject and subject_dir.
 # A structured subject is: {subject_id}_{animal_id}[_{extra_field}...]
 # fields[0] (tag_id by convention) is the physical tag when present.
 validators:
@@ -20,6 +20,18 @@ validators:
   extra_field:
     pattern: "[A-Za-z0-9]+"
     description: "Extra subject token, e.g. 4A7B, batch2. Alphanumeric."
+  tag_id:
+    pattern: "[A-Za-z0-9]+"
+    description: "Physical tag of the animal, e.g. 001, 4A7B. Alphanumeric; leading zeros kept."
+
+# v4.4: the rule that builds a subject's folder name from the subject's fields
+# (config: the subjects.<subject_id> key, identity.animal_id, identity.tag_id).
+# Not a hierarchy level: levels.subject stays permissive, so every older folder
+# name still reads. An absent optional field is dropped with the "_" before it.
+subject_dir:
+  template: "{subject_id}_{animal_id}_{tag_id}"
+  regex: "(?P<subject_id>[A-Za-z]+[0-9]+)_(?P<animal_id>[A-Za-z][0-9]+)(?:_(?P<tag_id>[A-Za-z0-9]+))?"
+  optional_fields: [tag_id]
 
 levels:
   subject:

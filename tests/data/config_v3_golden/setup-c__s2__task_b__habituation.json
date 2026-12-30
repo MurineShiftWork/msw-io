@@ -34,7 +34,7 @@
     "id": "stp-b0000001"
   },
   "subject": {
-    "name": "prj002_m0002",
+    "name": "prj002",
     "id": null
   },
   "task": {
@@ -259,8 +259,10 @@
   "state": {},
   "state_revision": "c69a77cccb6699e6265e3d74409ad48bb3ac76bbbba1bdcce10fdad8bf8c36a1",
   "identity": {
-    "subject_id": "prj002",
+    "animal_id": "m0002",
+    "tag_id": "007",
     "ear_tag": "EAR-0002",
+    "rfid": "RF-0007",
     "registered": "2026-11-02",
     "project": "proj-b",
     "experiment": "exp-b",
@@ -629,45 +631,59 @@
     },
     "/identity/aliases": {
       "level": "subject",
-      "origin": "subjects/prj002_m0002.yaml",
-      "key": "/subjects/prj002_m0002/identity/aliases",
+      "origin": "subjects/prj002.yaml",
+      "key": "/subjects/prj002/identity/aliases",
       "line": 6,
-      "file": "subjects/prj002_m0002.yaml"
+      "file": "subjects/prj002.yaml"
+    },
+    "/identity/animal_id": {
+      "level": "subject",
+      "origin": "subjects/prj002.yaml",
+      "key": "/subjects/prj002/identity/animal_id",
+      "line": 6,
+      "file": "subjects/prj002.yaml"
     },
     "/identity/ear_tag": {
       "level": "subject",
-      "origin": "subjects/prj002_m0002.yaml",
-      "key": "/subjects/prj002_m0002/identity/ear_tag",
+      "origin": "subjects/prj002.yaml",
+      "key": "/subjects/prj002/identity/ear_tag",
       "line": 6,
-      "file": "subjects/prj002_m0002.yaml"
+      "file": "subjects/prj002.yaml"
     },
     "/identity/experiment": {
       "level": "subject",
-      "origin": "subjects/prj002_m0002.yaml",
-      "key": "/subjects/prj002_m0002/identity/experiment",
+      "origin": "subjects/prj002.yaml",
+      "key": "/subjects/prj002/identity/experiment",
       "line": 6,
-      "file": "subjects/prj002_m0002.yaml"
+      "file": "subjects/prj002.yaml"
     },
     "/identity/project": {
       "level": "subject",
-      "origin": "subjects/prj002_m0002.yaml",
-      "key": "/subjects/prj002_m0002/identity/project",
+      "origin": "subjects/prj002.yaml",
+      "key": "/subjects/prj002/identity/project",
       "line": 6,
-      "file": "subjects/prj002_m0002.yaml"
+      "file": "subjects/prj002.yaml"
     },
     "/identity/registered": {
       "level": "subject",
-      "origin": "subjects/prj002_m0002.yaml",
-      "key": "/subjects/prj002_m0002/identity/registered",
+      "origin": "subjects/prj002.yaml",
+      "key": "/subjects/prj002/identity/registered",
       "line": 6,
-      "file": "subjects/prj002_m0002.yaml"
+      "file": "subjects/prj002.yaml"
     },
-    "/identity/subject_id": {
+    "/identity/rfid": {
       "level": "subject",
-      "origin": "subjects/prj002_m0002.yaml",
-      "key": "/subjects/prj002_m0002/identity/subject_id",
+      "origin": "subjects/prj002.yaml",
+      "key": "/subjects/prj002/identity/rfid",
       "line": 6,
-      "file": "subjects/prj002_m0002.yaml"
+      "file": "subjects/prj002.yaml"
+    },
+    "/identity/tag_id": {
+      "level": "subject",
+      "origin": "subjects/prj002.yaml",
+      "key": "/subjects/prj002/identity/tag_id",
+      "line": 6,
+      "file": "subjects/prj002.yaml"
     },
     "/kind": {
       "level": "run",
@@ -839,10 +855,10 @@
     },
     "/settings/cameras/record/cameras": {
       "level": "subject",
-      "origin": "subjects/prj002_m0002.yaml",
-      "key": "/subjects/prj002_m0002/settings/cameras/record/cameras",
+      "origin": "subjects/prj002.yaml",
+      "key": "/subjects/prj002/settings/cameras/record/cameras",
       "line": 8,
-      "file": "subjects/prj002_m0002.yaml"
+      "file": "subjects/prj002.yaml"
     },
     "/settings/cameras/record/video": {
       "level": "task",
@@ -916,10 +932,10 @@
     },
     "/settings/tasks/task_b/reward_amount_ul": {
       "level": "subject",
-      "origin": "subjects/prj002_m0002.yaml",
-      "key": "/subjects/prj002_m0002/settings/tasks/task_b/reward_amount_ul",
+      "origin": "subjects/prj002.yaml",
+      "key": "/subjects/prj002/settings/tasks/task_b/reward_amount_ul",
       "line": 10,
-      "file": "subjects/prj002_m0002.yaml"
+      "file": "subjects/prj002.yaml"
     },
     "/settings/tasks/task_b/stimulation/enabled": {
       "level": "task",
@@ -1000,10 +1016,10 @@
     },
     "/state": {
       "level": "state",
-      "origin": "subjects/prj002_m0002.yaml",
-      "key": "/subjects/prj002_m0002/state/tasks/task_b",
+      "origin": "subjects/prj002.yaml",
+      "key": "/subjects/prj002/state/tasks/task_b",
       "line": 12,
-      "file": "subjects/prj002_m0002.yaml"
+      "file": "subjects/prj002.yaml"
     },
     "/state_revision": {
       "level": null,
@@ -1015,7 +1031,7 @@
     "/subject/id": {
       "level": "subject",
       "origin": null,
-      "key": "/subjects/prj002_m0002/id",
+      "key": "/subjects/prj002/id",
       "line": null,
       "file": null
     },

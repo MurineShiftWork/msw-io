@@ -16,6 +16,7 @@ V2 = DATA / "config_v2"
 MAP = yaml.safe_load((DATA / "config_v2_migrate" / "map.yaml").read_text())
 ALIASES = yaml.safe_load((DATA / "config_v2_migrate" / "aliases.yaml").read_text())
 SUBJECT = "prj001_m0001"
+KEY = "prj001"
 
 
 @pytest.fixture(scope="module")
@@ -41,15 +42,14 @@ def test_the_merged_document_validates(reading):
     assert cal.substance == "water"
     assert doc.setups["setup-a"].settings["cameras"] == {"failure": "continue"}
     assert doc.procedures["flush"].presets["wash"]["cycles"] == 120
-    # v2 subject files carry no lab id; it is the key's first token
-    for key, subject in doc.subjects.items():
-        expected = None if key.startswith("_") else key.split("_")[0]
-        assert subject.identity.subject_id == expected
+    # a v2 name is the folder name: the key is its subject id, the rest fields
+    assert doc.subjects[KEY].identity.animal_id == "m0001"
+    assert SUBJECT not in doc.subjects
 
 
 def test_aliases_convert_units_and_shapes(reading):
     doc = reading.load().document
-    subject = doc.subjects[SUBJECT].settings
+    subject = doc.subjects[KEY].settings
     assert subject["tasks"]["task_a"]["trial"]["rewards"] == {
         "unit": "ul",
         "amounts": [0, 0, 0, 2.5],
@@ -78,7 +78,7 @@ def test_nothing_is_dropped_silently(reading):
 
 def test_a_v2_tree_resolves_with_provenance_naming_v2_files(reading):
     run, prov = resolution_of(
-        reading.load(), "setup-a", SUBJECT, "task_a", package_defaults={}
+        reading.load(), "setup-a", KEY, "task_a", package_defaults={}
     )
     rewards = "/settings/tasks/task_a/trial/rewards/amounts"
     amounts = run.settings["tasks"]["task_a"]["trial"]["rewards"]["amounts"]
