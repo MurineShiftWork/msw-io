@@ -337,7 +337,7 @@ def test_run_record_carries_the_essential_overrides(resolved):
     record = RunRecord(request=request, resolved=resolved, overrides=[override])
     back = RunRecord.from_json(record.to_json())
     assert back.overrides == [override]
-    assert json.loads(record.to_json())["schema_version"] == "1.2"
+    assert json.loads(record.to_json())["schema_version"] == "1.3"
 
 
 def test_run_record_names_the_state_write_target_and_basis(resolved):
@@ -397,7 +397,7 @@ def test_file_models_are_registered():
         ("msw.session", "3.2", Session),
         ("msw.trials", "2.0", TrialsHeader),
         ("msw.state_updates", "1.0", StateUpdate),
-        ("msw.run", "1.2", RunRecord),
+        ("msw.run", "1.3", RunRecord),
         ("msw.bound_run", "1.1", BoundRecord),
     ]:
         assert lookup(name, version) is cls
