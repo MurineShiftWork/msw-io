@@ -11,7 +11,13 @@ import yaml
 from config_v3_support import installed_rce_claim  # noqa: F401 - autouse fixture
 
 from murineshiftwork.config import RunRequest, UnresolvedReferenceError
-from murineshiftwork.config.layered import load_layered, referenced_files
+from murineshiftwork.config.layered import (
+    bundle,
+    bundle_reference_loader,
+    load_bundle,
+    load_layered,
+    referenced_files,
+)
 from murineshiftwork.config.layered_resolve import resolve_layered
 
 CAMS = {"cameras": {"face": {"serial": "CAM-0001", "fps": 30}}}
@@ -157,3 +163,19 @@ def test_overlay_reference_is_relative_to_the_overlay(tmp_path: Path) -> None:
     )
     inlined = camera_file(check_run(load_layered(root, [overlay])))
     assert inlined["content"] == other
+
+
+def test_a_bundled_tree_file_keeps_its_relative_reference(tmp_path: Path) -> None:
+    root = tmp_path / "tree"
+    write(root / "machines" / "rig-a.yaml", machine("../device_configs/cams.yaml"))
+    write(root / "setups" / "setup-x.yaml", SETUP)
+    plain(root / "device_configs" / "cams.yaml", CAMS)
+    config = load_layered(root)
+    text = bundle(root, references=referenced_files(config))
+    bundled = load_bundle(text)
+    run = resolve_layered(
+        bundled,
+        RunRequest.check_run("setup-x"),
+        load_reference=bundle_reference_loader(bundled.references or {}),
+    ).run
+    assert camera_file(run) == camera_file(check_run(config))

@@ -1197,9 +1197,11 @@ def reference_target(
     """Where a device's file reference points: relative to the file that names it.
 
     ``path`` is the internal key path of the device field holding the reference.
-    Returns ``(recorded, file)``: for a tree file (or a fragment that is no file on
-    disk) the reference relative to the config root, normalised, and ``None``; for
-    an ``-f`` file the absolute path of the referenced file, as both.
+    Returns ``(recorded, file)``: for a tree or ``state/`` file, on disk or a bundle
+    entry with its tree label, the reference relative to the config root,
+    normalised, and ``None``; for an ``-f`` file on disk the absolute path of the
+    referenced file, as both. A run fragment that is no file on disk (a bundle's
+    ``cli:-f[...]`` entry, a request's) is relative to the root.
 
     Raises:
         UnresolvedReferenceError: the reference is malformed, or one from a tree
@@ -1209,12 +1211,12 @@ def reference_target(
     label = naming_file(config, path)
     source_id = config.source.id if config.source is not None else None
     on_disk = config.file_paths.get(label or "")
-    if label is not None and on_disk is not None:
-        if source_kind(label, source_id) == "cli":
-            target = Path(
-                os.path.normpath(on_disk.absolute().parent.joinpath(*rel.parts))
-            )
-            return str(target), target
+    run_own = label is not None and source_kind(label, source_id) == "cli"
+    if run_own and on_disk is not None:
+        target = Path(os.path.normpath(on_disk.absolute().parent.joinpath(*rel.parts)))
+        return str(target), target
+    if label is not None and not run_own:
+        # a tree file's label is its path in the tree, on disk or in a bundle
         prefix = f"{source_id}:" if source_id else ""
         folder = PurePosixPath(label.removeprefix(prefix)).parent
     else:
