@@ -41,7 +41,8 @@ checks, ``requires``, the package versions, the level-0 defaults hash and the
 claims hash. Everything that describes one resolution rather than
 what runs is outside it: ``run_id`` and the request placeholders, ``source``,
 ``resolved_by``, ``provenance``; so are the subject, its identity, state and
-``state_revision``, the
+``state_revision``, an inlined device file's
+``file`` (its content and ``content_sha256`` are covered), the
 setup and machine names, and the machine's ``os``, ``paths`` and ``services``, which
 are host facts the executing host may override at bind. Two sessions with the same
 hash ran the same config, whatever the file layout, host or time of resolution.
@@ -117,9 +118,32 @@ HASH_SCOPE: Final = (
 FrozenMap = Annotated[dict[str, Any], AfterValidator(freeze)]
 
 
+INLINED_KEYS: Final = frozenset({"file", "content_sha256", "content"})
+"""The keys of an inlined device file reference."""
+
+
 def hash_view(payload: Mapping[str, Any]) -> dict[str, Any]:
-    """Return the part of a payload (as JSON data) that ``payload_sha256`` covers."""
-    return {key: payload[key] for key in HASH_SCOPE if key in payload}
+    """Return the part of a payload (as JSON data) that ``payload_sha256`` covers.
+
+    An inlined file reference in ``devices`` is covered by its content and
+    ``content_sha256``; its ``file`` (where it was read, an absolute path for a
+    run's own files) is provenance and left out, so the hash does not depend on
+    where the files sit.
+    """
+    view = {key: payload[key] for key in HASH_SCOPE if key in payload}
+    if "devices" in view:
+        view["devices"] = _without_reference_paths(view["devices"])
+    return view
+
+
+def _without_reference_paths(value: Any) -> Any:
+    if isinstance(value, Mapping):
+        if set(value) == INLINED_KEYS:
+            return {k: v for k, v in value.items() if k != "file"}
+        return {k: _without_reference_paths(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_without_reference_paths(v) for v in value]
+    return value
 
 
 class _Wire(BaseModel):
