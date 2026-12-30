@@ -612,6 +612,29 @@ class ConfigDocument(_Strict):
         return self
 
     @model_validator(mode="after")
+    def _devices_hold_no_endpoints(self) -> ConfigDocument:
+        from murineshiftwork.config.endpoints import config_device_problems
+
+        raw = {
+            "machines": {
+                m_name: {
+                    "devices": {
+                        d_name: device.model_dump(mode="json", exclude_none=True)
+                        for d_name, device in machine.devices.items()
+                    }
+                }
+                for m_name, machine in self.machines.items()
+            }
+        }
+        problems = [
+            f"{'.'.join(path)}: {message}"
+            for path, message in config_device_problems(raw)
+        ]
+        if problems:
+            raise ValueError("; ".join(problems))
+        return self
+
+    @model_validator(mode="after")
     def _unique_ids(self) -> ConfigDocument:
         owners: dict[str, str] = {}
         for owner, entity_id in self._ids():

@@ -65,8 +65,10 @@ from murineshiftwork.config.claims import (
     run_claims_sha256,
     used_claims,
 )
+from murineshiftwork.config.endpoints import reference_problems
 from murineshiftwork.config.errors import (
     ConfigError,
+    ConfigValidationError,
     RequirementError,
     UnknownNameError,
     UnresolvedReferenceError,
@@ -109,7 +111,10 @@ from murineshiftwork.config.run import (
     TaskRef,
 )
 from murineshiftwork.config.settings import BY_TASK, level_problems
-from murineshiftwork.config.strict_yaml import load_yaml, read_config_text
+from murineshiftwork.config.strict_yaml import (
+    load_yaml_lines,
+    read_config_text,
+)
 
 ReferenceLoader = Callable[[str], Any]
 """Hook that returns the parsed content of a file referenced from the config."""
@@ -151,6 +156,44 @@ def check_reference(reference: str) -> PurePosixPath:
     return rel
 
 
+def check_reference_content(
+    content: Any, reference: str, lines: Mapping[tuple[str, ...], int] | None = None
+) -> None:
+    """Refuse a written secret or an endpoint in a referenced file
+    (:func:`~murineshiftwork.config.endpoints.reference_problems`), one line each
+    with the file and, when known, the line.
+
+    Raises:
+        ConfigValidationError: one line per key.
+    """
+    problems = []
+    for path, message in reference_problems(content):
+        line = next(
+            (
+                (lines or {})[path[:n]]
+                for n in range(len(path), 0, -1)
+                if path[:n] in (lines or {})
+            ),
+            None,
+        )
+        where = f"{reference}:{line}" if line else reference
+        problems.append(f"{where}: {'.'.join(path)}: {message}")
+    if problems:
+        raise ConfigValidationError("\n".join(problems))
+
+
+def parse_reference(text: str, reference: str) -> Any:
+    """Parse a referenced file (strict YAML, or strict JSON for ``.json``) and
+    check it with :func:`check_reference_content`."""
+    if reference.lower().endswith(".json"):
+        content = _strict_json(text, reference)
+        check_reference_content(content, reference)
+        return content
+    content, lines = load_yaml_lines(text, reference)
+    check_reference_content(content, reference, lines)
+    return content
+
+
 def file_reference_loader(root: str | Path) -> ReferenceLoader:
     """Return a hook that reads referenced YAML or JSON files inside ``root``.
 
@@ -177,10 +220,7 @@ def file_reference_loader(root: str | Path) -> ReferenceLoader:
             raise UnresolvedReferenceError(
                 f"file reference {reference!r} is not a file"
             )
-        text = read_config_text(path, reference)
-        if path.suffix.lower() == ".json":
-            return _strict_json(text, reference)
-        return load_yaml(text, reference)
+        return parse_reference(read_config_text(path, reference), reference)
 
     return load
 
@@ -917,6 +957,7 @@ def _inline_device(
                 if isinstance(exc, ConfigError):
                     raise
                 raise UnresolvedReferenceError(f"{reference}: {exc}") from exc
+            check_reference_content(content, reference)
             section[field_name] = {
                 "file": reference,
                 "content_sha256": sha256_hex(content),

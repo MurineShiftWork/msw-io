@@ -14,7 +14,10 @@ file that is not part of the config.
 ``machine``         the machine this host is; a run for another machine is refused
 ``paths``           ``${paths.<name>}`` values for path fields and secret files
 ``services``        per service, the endpoint keys this host supplies (``url``);
-                    merged over the machine's service block at bind
+                    merged over the machine's service block at bind.
+                    ``camera_agents`` is this host's camera agents: ``<agent>:
+                    {url}`` per agent the config names, and ``token: {secret:
+                    <name>}`` sent to all of them
 ``secrets``         ``{file: path}`` or ``{env: VAR}`` per secret name
 ``policy``          ``package_mismatch``: ``refuse`` (default) or ``warn``
 ``server``          the server this host's agent registers with (server work)
@@ -26,8 +29,10 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Literal
 
+from msw_plugin_api.secrets import secret_ref_name
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
+from murineshiftwork.config.endpoints import CAMERA_AGENTS_SERVICE, CAMERA_AGENTS_TOKEN
 from murineshiftwork.config.errors import ConfigError, SchemaVersionError
 from murineshiftwork.config.models import SECTIONS
 from murineshiftwork.config.strict_yaml import load_yaml, read_config_text
@@ -81,6 +86,31 @@ class HostFile(_Strict):
     secrets: dict[str, SecretDefinition] = Field(default_factory=dict)
     policy: HostPolicy = Field(default_factory=HostPolicy)
     server: dict[str, Any] | None = None
+
+    @model_validator(mode="after")
+    def _camera_agents(self) -> HostFile:
+        block = self.services.get(CAMERA_AGENTS_SERVICE)
+        if block is None:
+            return self
+        where = f"services.{CAMERA_AGENTS_SERVICE}"
+        problems = []
+        for name, value in block.items():
+            if name == CAMERA_AGENTS_TOKEN:
+                if secret_ref_name(value) is None:
+                    problems.append(
+                        f"{where}.{name}: the agents' token is a secret reference, "
+                        "{secret: <name>}, defined under secrets"
+                    )
+                continue
+            if not isinstance(value, dict) or set(value) != {"url"}:
+                problems.append(
+                    f"{where}.{name}: a camera agent is {{url: <its API URL>}}"
+                )
+            elif not isinstance(value["url"], str) or not value["url"]:
+                problems.append(f"{where}.{name}.url: must be a non-empty string")
+        if problems:
+            raise ValueError("; ".join(problems))
+        return self
 
 
 def parse_host_file(data: Any, label: str = "host file") -> HostFile:

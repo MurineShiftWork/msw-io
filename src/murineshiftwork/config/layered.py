@@ -77,6 +77,9 @@ run replaces what the tree holds.
   them.
 - Service endpoints, tokens and secret references under a machine's ``services``:
   refused in every file (:func:`check_endpoints`); they belong to the host file.
+- A secret written in a device section, and a URL, host or port in a camera
+  device: refused in every file too; a camera agent's address is the host file's
+  ``services.camera_agents.<agent>.url``.
 
 Restating the value already in force is not an override. Removing an identity key,
 a calibration or a subject's state with the inherit marker is refused like an
@@ -110,6 +113,7 @@ from murineshiftwork.config.claims import (
     entity_sections,
     file_fields,
 )
+from murineshiftwork.config.endpoints import config_device_problems
 from murineshiftwork.config.errors import (
     ConfigError,
     ConfigValidationError,
@@ -147,10 +151,13 @@ from murineshiftwork.config.models import (
     ConfigDocument,
     endpoint_keys,
 )
-from murineshiftwork.config.resolve import _strict_json, check_reference
+from murineshiftwork.config.resolve import (
+    check_reference,
+    parse_reference,
+)
 from murineshiftwork.config.run import RunSource
 from murineshiftwork.config.settings import SettingsEnvelope, check_envelope
-from murineshiftwork.config.strict_yaml import load_yaml, load_yaml_lines
+from murineshiftwork.config.strict_yaml import load_yaml_lines
 
 RUN: Final = "run"
 OWNER_SECTIONS: Final = ("machines", "setups", "subjects")
@@ -829,8 +836,10 @@ def check_protected(
 def check_endpoints(
     raw: Mapping[str, Any], sources: Mapping[KeyPath, str], line_of: Any
 ) -> None:
-    """Refuse a service endpoint, token or secret reference in the config, naming
-    the file and line (the document model refuses them too, without the place).
+    """Refuse a service endpoint, token or secret reference in the config, and a
+    written secret in a device or an endpoint in a camera device
+    (:mod:`~murineshiftwork.config.endpoints`), naming the file and line (the
+    document model refuses them too, without the place).
 
     Raises:
         ConfigError: one line per key.
@@ -846,6 +855,10 @@ def check_endpoints(
                     f"(~/.msw-machine.yaml) or --host-set, not the config (in "
                     f"{_where(sources, line_of, path)})"
                 )
+    for path, message in config_device_problems(raw):
+        problems.append(
+            f"{_where(sources, line_of, path)}: {'.'.join(path)}: {message}"
+        )
     if problems:
         raise ConfigError("\n".join(problems))
 
@@ -1146,10 +1159,7 @@ def bundle_reference_loader(references: Mapping[str, str]) -> Any:
             raise UnresolvedReferenceError(
                 f"referenced file {reference!r} is not in the bundle"
             )
-        text = references[reference].removeprefix("﻿")
-        if reference.lower().endswith(".json"):
-            return _strict_json(text, reference)
-        return load_yaml(text, reference)
+        return parse_reference(references[reference].removeprefix("﻿"), reference)
 
     return load
 
