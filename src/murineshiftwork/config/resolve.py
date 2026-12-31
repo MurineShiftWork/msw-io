@@ -218,6 +218,35 @@ def file_reference_loader(root: str | Path) -> ReferenceLoader:
     return load
 
 
+def secret_roots() -> list[Path]:
+    """The directories secrets are read from on this host, symlinks resolved: the
+    per-user ``~/.msw-secrets`` and the host file's ``paths.secrets`` when the host
+    file sets one. A host file that cannot be read adds nothing here; the run
+    reports it where the host file is loaded."""
+    from msw_plugin_api.host import host_config_path, load_yaml_mapping
+    from msw_plugin_api.interpolate import resolve_path
+    from msw_plugin_api.secrets import SECRETS_PATH_VARIABLE, secrets_dir
+
+    roots = [secrets_dir()]
+    try:
+        location = host_config_path()
+        if location.exists:
+            paths = load_yaml_mapping(location.path).get("paths") or {}
+            if isinstance(paths, Mapping) and isinstance(
+                paths.get(SECRETS_PATH_VARIABLE), str
+            ):
+                roots.append(
+                    resolve_path(
+                        paths[SECRETS_PATH_VARIABLE],
+                        paths,
+                        base_dir=location.path.parent,
+                    )
+                )
+    except (RuntimeError, OSError, ValueError, TypeError):
+        pass
+    return [Path(root).resolve() for root in roots]
+
+
 def read_reference_file(
     path: Path, reference: str, *, within: Path | None = None
 ) -> Any:
@@ -227,9 +256,12 @@ def read_reference_file(
     by the strict loader; ``.json`` files by a JSON parser that refuses duplicate
     keys and non-finite numbers.
 
+    A file under a secrets directory (:func:`secret_roots`) is never read, so no
+    reference can inline a secret into a run.
+
     Raises:
         UnresolvedReferenceError: the file is missing (naming the path looked
-            for), not a file, or outside ``within``.
+            for), not a file, outside ``within`` or in a secrets directory.
     """
     try:
         resolved = path.resolve(strict=True)
@@ -240,6 +272,10 @@ def read_reference_file(
     if within is not None and not resolved.is_relative_to(within):
         raise UnresolvedReferenceError(
             f"file reference {reference!r} leads outside the config root"
+        )
+    if any(resolved.is_relative_to(root) for root in secret_roots()):
+        raise UnresolvedReferenceError(
+            f"file reference {reference!r} points into a secrets directory"
         )
     if not resolved.is_file():
         raise UnresolvedReferenceError(
@@ -1026,6 +1062,11 @@ def _inline_device(
                 if isinstance(exc, ConfigError):
                     raise
                 raise UnresolvedReferenceError(f"{reference}: {exc}") from exc
+            if not isinstance(content, dict):
+                raise UnresolvedReferenceError(
+                    f"device {where}: referenced file {reference!r} holds "
+                    f"{type(content).__name__}, expected a mapping"
+                )
             check_reference_content(content, reference)
             section[field_name] = {
                 "file": reference,

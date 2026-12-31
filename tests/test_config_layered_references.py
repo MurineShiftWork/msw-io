@@ -123,10 +123,66 @@ def test_file_reference_is_read_beside_the_file(tmp_path: Path) -> None:
     assert inlined["file"] == str((files / "cams" / "cams.yaml").absolute())
 
 
-def test_file_reference_may_climb_out_of_its_folder(tmp_path: Path) -> None:
+def test_file_reference_may_not_leave_its_folder(tmp_path: Path) -> None:
     rig = write(tmp_path / "run" / "rig.yaml", {**machine("../shared/c.yaml"), **SETUP})
     plain(tmp_path / "shared" / "c.yaml", CAMS)
+    with pytest.raises(UnresolvedReferenceError, match="outside that file's folder"):
+        check_run(load_layered(None, [rig]))
+
+
+def test_file_reference_may_climb_within_its_folder(tmp_path: Path) -> None:
+    rig = write(tmp_path / "run" / "rig.yaml", {**machine("a/../cams.yaml"), **SETUP})
+    plain(tmp_path / "run" / "cams.yaml", CAMS)
     assert camera_file(check_run(load_layered(None, [rig])))["content"] == CAMS
+
+
+def test_file_reference_through_a_symlink_out_of_its_folder_is_refused(
+    tmp_path: Path,
+) -> None:
+    plain(tmp_path / "shared" / "c.yaml", CAMS)
+    rig = write(tmp_path / "run" / "rig.yaml", {**machine("link/c.yaml"), **SETUP})
+    try:
+        (tmp_path / "run" / "link").symlink_to(tmp_path / "shared")
+    except OSError:
+        pytest.skip("symlinks not permitted here")
+    with pytest.raises(UnresolvedReferenceError, match="outside that file's folder"):
+        check_run(load_layered(None, [rig]))
+
+
+def test_file_reference_into_the_secrets_dir_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path / "run"))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "run"))
+    monkeypatch.setenv("MSW_MACHINE_CONFIG", str(tmp_path / "absent.yaml"))
+    plain(tmp_path / "run" / ".msw-secrets" / "cams.yaml", CAMS)
+    rig = write(
+        tmp_path / "run" / "rig.yaml", {**machine(".msw-secrets/cams.yaml"), **SETUP}
+    )
+    with pytest.raises(UnresolvedReferenceError, match="secrets directory"):
+        check_run(load_layered(None, [rig]))
+
+
+def test_file_reference_into_the_host_secrets_path_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host = tmp_path / "host.yaml"
+    host.write_text(
+        f"schema_version: 3\npaths: {{secrets: {tmp_path / 'run' / 'keys'}}}\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("MSW_MACHINE_CONFIG", str(host))
+    plain(tmp_path / "run" / "keys" / "cams.yaml", CAMS)
+    rig = write(tmp_path / "run" / "rig.yaml", {**machine("keys/cams.yaml"), **SETUP})
+    with pytest.raises(UnresolvedReferenceError, match="secrets directory"):
+        check_run(load_layered(None, [rig]))
+
+
+def test_referenced_device_file_must_be_a_mapping(tmp_path: Path) -> None:
+    rig = write(tmp_path / "run" / "rig.yaml", {**machine("token"), **SETUP})
+    (tmp_path / "run" / "token").write_text("not-a-mapping\n", encoding="utf-8")
+    with pytest.raises(UnresolvedReferenceError, match="expected a mapping"):
+        check_run(load_layered(None, [rig]))
 
 
 def test_missing_file_reference_names_where_it_looked(tmp_path: Path) -> None:
