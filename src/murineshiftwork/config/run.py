@@ -242,8 +242,10 @@ class ResolvedNamespace(_Wire):
     Attributes:
         ref: the reference that won (setup's over machine's, a later file's over
             an earlier one's): a built-in name or a spec file as written.
-        source: ``builtin:<name>``, or the spec file as recorded (relative to the
-            tree root, or an absolute path for one named in an ``-f`` file).
+        source: ``builtin:<name>``; ``bundle:<name>`` for a spec a bundle carried
+            that the resolving host does not ship; or the spec file as recorded
+            (relative to the tree root, or an absolute path for one named in an
+            ``-f`` file).
         name: the spec's name.
         version: the spec's version.
         sha256: sha256 of the canonical JSON of ``content``.

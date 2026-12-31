@@ -14,6 +14,7 @@ Two datetime precisions are supported for legacy compatibility:
 
 from __future__ import annotations
 
+import os
 import re
 from collections.abc import Mapping
 from datetime import datetime
@@ -64,6 +65,24 @@ def get_msw_builder():
 # Validation
 
 _FORBIDDEN_PATH_CHARS = re.compile(r'[#@!$%^&*()+=\[\]{};:\'",<>?\\|`~ ]')
+
+
+def check_folder_name(value: str, what: str) -> str:
+    """Return ``value`` when it is one folder name: not empty, not ``.`` or ``..``,
+    and without ``/``, ``\\``, ``:`` or a control character, so joining it below a
+    folder can never leave that folder (POSIX or Windows).
+
+    Raises:
+        ValueError: naming ``what`` and the value.
+    """
+    if (
+        not isinstance(value, str)
+        or value in ("", ".", "..")
+        or any(c in value for c in "/\\:")
+        or any(ord(c) < 32 for c in value)
+    ):
+        raise ValueError(f"{what} {value!r} is not a single folder name")
+    return value
 
 
 def _validate_path_component(value: str, field: str) -> None:
@@ -352,6 +371,11 @@ def generate_session_paths(
         ``namespace`` (the namespace's name, version, source and sha256),
         ``host_session_name``, ``acquisition_name``, ``session_basename``,
         ``session_folder``, ``session_folder_relative``, ``session_file_path``.
+
+    Raises:
+        ValueError: an unknown ``version``, a forbidden character, a subject,
+            session or acquisition name that is not one folder name, or a session
+            folder that does not lie below ``basepath``.
     """
     if version not in _NAMESPACE_FORMATS:
         raise ValueError(
@@ -401,7 +425,13 @@ def generate_session_paths(
         _acq_values["version"] = str(acq_version)
     session_basename = builder.build_path("acquisition", _acq_values)
 
+    check_folder_name(subject, "subject folder")
+    check_folder_name(session_container, "session folder")
+    check_folder_name(session_basename, "acquisition folder")
     session_folder = basepath / subject / session_container / session_basename
+    base = os.path.normpath(basepath.absolute())
+    if os.path.commonpath([base, os.path.normpath(session_folder.absolute())]) != base:
+        raise ValueError(f"session folder {session_folder} is not below {basepath}")
 
     session_paths = {
         "subject": subject,

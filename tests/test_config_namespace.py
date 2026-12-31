@@ -197,12 +197,73 @@ def test_a_bundle_carries_the_spec_file_and_resolves_alike(tmp_path):
     assert b.run.payload_sha256 == a.run.payload_sha256
 
 
-def test_builtin_content_carried_with_a_run_is_used(tmp_path):
+def test_carried_content_of_a_shipped_version_must_match_it(tmp_path):
     config = load_layered(_tree(tmp_path))
-    carried = {**MINIMAL, "name": "msw", "version": "4.4"}
+    carried = {**MINIMAL, "name": "msw", "version": builtin_namespace().version}
+    with pytest.raises(ConfigError, match="differs from the msw@"):
+        run_namespace(config, "setup-x", builtins={"msw": carried})
+
+
+def test_carried_content_equal_to_the_shipped_spec_is_the_builtin(tmp_path):
+    config = load_layered(_tree(tmp_path))
+    shipped = builtin_namespace()
+    carried = json.loads(json.dumps(dict(shipped.content)))
     choice = run_namespace(config, "setup-x", builtins={"msw": carried})
+    assert choice.namespace.source == "builtin:msw"
+    assert choice.namespace.sha256 == shipped.sha256
+
+
+def test_carried_content_of_another_version_is_recorded_as_bundle(tmp_path):
+    config = load_layered(_tree(tmp_path))
+    carried = {**MINIMAL, "name": "msw", "version": "9.9"}
+    choice = run_namespace(config, "setup-x", builtins={"msw": carried})
+    assert choice.namespace.source == "bundle:msw"
     assert choice.namespace.sha256 != builtin_namespace().sha256
     assert dict(choice.namespace.fields) == {}
+
+
+def test_carried_content_must_have_the_version_the_reference_pins():
+    with pytest.raises(NamespaceError, match="carried spec is version 9.9"):
+        load_namespace("msw@4.4", builtins={"msw@4.4": {**MINIMAL, "version": "9.9"}})
+
+
+def _with_subject_dir(template: str) -> dict[str, Any]:
+    return {
+        **MINIMAL,
+        "subject_dir": {"id_field": "subject_id", "template": template},
+    }
+
+
+@pytest.mark.parametrize(
+    "template",
+    [
+        "{subject_id}/../../ESCAPED_{subject_id}",
+        "..{subject_id}",
+        "{subject_id}\\x",
+        "C:{subject_id}",
+    ],
+)
+def test_a_subject_dir_template_that_leaves_one_folder_is_refused(template):
+    with pytest.raises(NamespaceError, match="must build one folder name"):
+        Namespace.from_content(_with_subject_dir(template), source="test")
+
+
+@pytest.mark.parametrize("linked_to", ["../x", "a/b", "..", "a\\b"])
+def test_a_session_folder_that_is_not_one_folder_name_is_refused(tmp_path, linked_to):
+    with pytest.raises(ValueError, match="not a single folder name"):
+        generate_session_paths(
+            "abc001", "task-a", tmp_path, linked_to=linked_to, printout=False
+        )
+
+
+def test_a_level_template_that_leaves_the_data_folder_is_refused(tmp_path):
+    spec = copy.deepcopy(MINIMAL)
+    spec["levels"]["session"]["template"] = "{subject}/../../{datetime}"
+    ns = Namespace.from_content(spec, source="test")
+    with pytest.raises(ValueError, match="not a single folder name"):
+        generate_session_paths(
+            "abc001", "task-a", tmp_path, namespace=ns, printout=False
+        )
 
 
 def test_a_namespace_without_subject_rule_builds_the_key():
