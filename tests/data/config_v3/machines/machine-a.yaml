@@ -3,6 +3,7 @@ schema_version: 3
 # Windows PC with two boxes. Entities only: devices, and boxes with their valve calibrations.
 machines:
   machine-a:
+    namespace: msw
     id: mch-a0000001
     os: windows
     paths: {config_dir: "D:/configs", data_dir: "D:/data"}

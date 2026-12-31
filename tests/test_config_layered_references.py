@@ -27,6 +27,7 @@ def machine(reference: str) -> dict[str, Any]:
     return {
         "machines": {
             "rig-a": {
+                "namespace": "msw",
                 "devices": {
                     "bpod-1": {"type": "bpod", "port": "COM1"},
                     "cams-1": {

@@ -446,7 +446,7 @@ def test_subject_dir_builds_the_folder_name_from_the_fields():
     [
         (("seq_1", {"animal_id": "m0001"}), "subject_id 'seq_1' does not match"),
         (("seq001", {"animal_id": "0001"}), "animal_id '0001' does not match"),
-        (("seq001", {"tag_id": "007"}), r"animal_id is required by namespace 4\.4"),
+        (("seq001", {"tag_id": "007"}), r"animal_id is required by namespace msw@4\.4"),
         (("seq001", {"animal_id": "m1", "tag_id": "0_7"}), "tag_id '0_7' does not"),
         (("seq001", {"animal_id": "m1", "tag_id": 7}), "tag_id 7 is not a string"),
     ],

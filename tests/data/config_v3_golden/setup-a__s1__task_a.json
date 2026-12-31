@@ -1,6 +1,6 @@
 {
   "model": "msw.resolved_run",
-  "schema_version": "1.3",
+  "schema_version": "1.4",
   "features": [],
   "config_schema_version": 3,
   "config_schema_minor": 0,
@@ -271,229 +271,230 @@
   },
   "state_revision": "b2e63f6de12536986b2ca16909375a9602c87edb5a10e49d3314c7c6f8439ca9",
   "identity": {
-    "animal_id": "m0001",
     "registered": "2026-08-19T14:10:11",
     "project": "proj-a",
     "experiment": "exp-a",
-    "aliases": []
+    "aliases": [],
+    "animal_id": "m0001"
   },
+  "namespace": null,
   "secrets_required": [],
   "provenance": {
     "/boxes/box-a/id": {
       "level": "machine",
       "origin": "machines/machine-a.yaml",
       "key": "/machines/machine-a/boxes/box-a/id",
-      "line": 18,
+      "line": 19,
       "file": "machines/machine-a.yaml"
     },
     "/boxes/box-a/ports/1/reward/modality": {
       "level": "machine",
       "origin": "machines/machine-a.yaml",
       "key": "/machines/machine-a/boxes/box-a/ports/1/reward/modality",
-      "line": 20,
+      "line": 21,
       "file": "machines/machine-a.yaml"
     },
     "/boxes/box-a/ports/1/reward/substance": {
       "level": "machine",
       "origin": "machines/machine-a.yaml",
       "key": "/machines/machine-a/boxes/box-a/ports/1/reward/substance",
-      "line": 20,
+      "line": 21,
       "file": "machines/machine-a.yaml"
     },
     "/boxes/box-a/ports/2/reward/modality": {
       "level": "machine",
       "origin": "machines/machine-a.yaml",
       "key": "/machines/machine-a/boxes/box-a/ports/2/reward/modality",
-      "line": 21,
+      "line": 22,
       "file": "machines/machine-a.yaml"
     },
     "/boxes/box-a/ports/2/reward/substance": {
       "level": "machine",
       "origin": "machines/machine-a.yaml",
       "key": "/machines/machine-a/boxes/box-a/ports/2/reward/substance",
-      "line": 21,
+      "line": 22,
       "file": "machines/machine-a.yaml"
     },
     "/boxes/box-a/ports/3/reward/modality": {
       "level": "machine",
       "origin": "machines/machine-a.yaml",
       "key": "/machines/machine-a/boxes/box-a/ports/3/reward/modality",
-      "line": 22,
+      "line": 23,
       "file": "machines/machine-a.yaml"
     },
     "/boxes/box-a/ports/3/reward/substance": {
       "level": "machine",
       "origin": "machines/machine-a.yaml",
       "key": "/machines/machine-a/boxes/box-a/ports/3/reward/substance",
-      "line": 22,
+      "line": 23,
       "file": "machines/machine-a.yaml"
     },
     "/boxes/box-a/ports/6/reward/modality": {
       "level": "machine",
       "origin": "machines/machine-a.yaml",
       "key": "/machines/machine-a/boxes/box-a/ports/6/reward/modality",
-      "line": 23,
+      "line": 24,
       "file": "machines/machine-a.yaml"
     },
     "/boxes/box-a/ports/6/reward/substance": {
       "level": "machine",
       "origin": "machines/machine-a.yaml",
       "key": "/machines/machine-a/boxes/box-a/ports/6/reward/substance",
-      "line": 23,
+      "line": 24,
       "file": "machines/machine-a.yaml"
     },
     "/boxes/box-a/ports/7/reward/modality": {
       "level": "machine",
       "origin": "machines/machine-a.yaml",
       "key": "/machines/machine-a/boxes/box-a/ports/7/reward/modality",
-      "line": 24,
+      "line": 25,
       "file": "machines/machine-a.yaml"
     },
     "/boxes/box-a/ports/7/reward/substance": {
       "level": "machine",
       "origin": "machines/machine-a.yaml",
       "key": "/machines/machine-a/boxes/box-a/ports/7/reward/substance",
-      "line": 24,
+      "line": 25,
       "file": "machines/machine-a.yaml"
     },
     "/boxes/box-a/valves/1/calibration/measured_at": {
       "level": "machine",
       "origin": "machines/machine-a.yaml",
       "key": "/machines/machine-a/boxes/box-a/valves/1/calibration/measured_at",
-      "line": 27,
+      "line": 28,
       "file": "machines/machine-a.yaml"
     },
     "/boxes/box-a/valves/1/calibration/points": {
       "level": "machine",
       "origin": "machines/machine-a.yaml",
       "key": "/machines/machine-a/boxes/box-a/valves/1/calibration/points",
-      "line": 27,
+      "line": 28,
       "file": "machines/machine-a.yaml"
     },
     "/boxes/box-a/valves/1/calibration/provenance/source": {
       "level": "machine",
       "origin": "machines/machine-a.yaml",
       "key": "/machines/machine-a/boxes/box-a/valves/1/calibration/provenance/source",
-      "line": 27,
+      "line": 28,
       "file": "machines/machine-a.yaml"
     },
     "/boxes/box-a/valves/1/calibration/substance": {
       "level": "machine",
       "origin": "machines/machine-a.yaml",
       "key": "/machines/machine-a/boxes/box-a/valves/1/calibration/substance",
-      "line": 27,
+      "line": 28,
       "file": "machines/machine-a.yaml"
     },
     "/boxes/box-a/valves/2/calibration/measured_at": {
       "level": "machine",
       "origin": "machines/machine-a.yaml",
       "key": "/machines/machine-a/boxes/box-a/valves/2/calibration/measured_at",
-      "line": 26,
+      "line": 27,
       "file": "machines/machine-a.yaml"
     },
     "/boxes/box-a/valves/2/calibration/points": {
       "level": "machine",
       "origin": "machines/machine-a.yaml",
       "key": "/machines/machine-a/boxes/box-a/valves/2/calibration/points",
-      "line": 26,
+      "line": 27,
       "file": "machines/machine-a.yaml"
     },
     "/boxes/box-a/valves/2/calibration/provenance/source": {
       "level": "machine",
       "origin": "machines/machine-a.yaml",
       "key": "/machines/machine-a/boxes/box-a/valves/2/calibration/provenance/source",
-      "line": 26,
+      "line": 27,
       "file": "machines/machine-a.yaml"
     },
     "/boxes/box-a/valves/2/calibration/substance": {
       "level": "machine",
       "origin": "machines/machine-a.yaml",
       "key": "/machines/machine-a/boxes/box-a/valves/2/calibration/substance",
-      "line": 26,
+      "line": 27,
       "file": "machines/machine-a.yaml"
     },
     "/boxes/box-a/valves/3/calibration/measured_at": {
       "level": "machine",
       "origin": "machines/machine-a.yaml",
       "key": "/machines/machine-a/boxes/box-a/valves/3/calibration/measured_at",
-      "line": 29,
+      "line": 30,
       "file": "machines/machine-a.yaml"
     },
     "/boxes/box-a/valves/3/calibration/points": {
       "level": "machine",
       "origin": "machines/machine-a.yaml",
       "key": "/machines/machine-a/boxes/box-a/valves/3/calibration/points",
-      "line": 29,
+      "line": 30,
       "file": "machines/machine-a.yaml"
     },
     "/boxes/box-a/valves/3/calibration/provenance/source": {
       "level": "machine",
       "origin": "machines/machine-a.yaml",
       "key": "/machines/machine-a/boxes/box-a/valves/3/calibration/provenance/source",
-      "line": 29,
+      "line": 30,
       "file": "machines/machine-a.yaml"
     },
     "/boxes/box-a/valves/3/calibration/substance": {
       "level": "machine",
       "origin": "machines/machine-a.yaml",
       "key": "/machines/machine-a/boxes/box-a/valves/3/calibration/substance",
-      "line": 29,
+      "line": 30,
       "file": "machines/machine-a.yaml"
     },
     "/boxes/box-a/valves/6/calibration/measured_at": {
       "level": "machine",
       "origin": "machines/machine-a.yaml",
       "key": "/machines/machine-a/boxes/box-a/valves/6/calibration/measured_at",
-      "line": 28,
+      "line": 29,
       "file": "machines/machine-a.yaml"
     },
     "/boxes/box-a/valves/6/calibration/points": {
       "level": "machine",
       "origin": "machines/machine-a.yaml",
       "key": "/machines/machine-a/boxes/box-a/valves/6/calibration/points",
-      "line": 28,
+      "line": 29,
       "file": "machines/machine-a.yaml"
     },
     "/boxes/box-a/valves/6/calibration/provenance/source": {
       "level": "machine",
       "origin": "machines/machine-a.yaml",
       "key": "/machines/machine-a/boxes/box-a/valves/6/calibration/provenance/source",
-      "line": 28,
+      "line": 29,
       "file": "machines/machine-a.yaml"
     },
     "/boxes/box-a/valves/6/calibration/substance": {
       "level": "machine",
       "origin": "machines/machine-a.yaml",
       "key": "/machines/machine-a/boxes/box-a/valves/6/calibration/substance",
-      "line": 28,
+      "line": 29,
       "file": "machines/machine-a.yaml"
     },
     "/boxes/box-a/valves/7/calibration/measured_at": {
       "level": "machine",
       "origin": "machines/machine-a.yaml",
       "key": "/machines/machine-a/boxes/box-a/valves/7/calibration/measured_at",
-      "line": 30,
+      "line": 31,
       "file": "machines/machine-a.yaml"
     },
     "/boxes/box-a/valves/7/calibration/points": {
       "level": "machine",
       "origin": "machines/machine-a.yaml",
       "key": "/machines/machine-a/boxes/box-a/valves/7/calibration/points",
-      "line": 30,
+      "line": 31,
       "file": "machines/machine-a.yaml"
     },
     "/boxes/box-a/valves/7/calibration/provenance/source": {
       "level": "machine",
       "origin": "machines/machine-a.yaml",
       "key": "/machines/machine-a/boxes/box-a/valves/7/calibration/provenance/source",
-      "line": 30,
+      "line": 31,
       "file": "machines/machine-a.yaml"
     },
     "/boxes/box-a/valves/7/calibration/substance": {
       "level": "machine",
       "origin": "machines/machine-a.yaml",
       "key": "/machines/machine-a/boxes/box-a/valves/7/calibration/substance",
-      "line": 30,
+      "line": 31,
       "file": "machines/machine-a.yaml"
     },
     "/checks": {
@@ -542,42 +543,42 @@
       "level": "machine",
       "origin": "machines/machine-a.yaml",
       "key": "/machines/machine-a/devices/bpod-a/id",
-      "line": 12,
+      "line": 13,
       "file": "machines/machine-a.yaml"
     },
     "/devices/bpod-a/port": {
       "level": "machine",
       "origin": "machines/machine-a.yaml",
       "key": "/machines/machine-a/devices/bpod-a/port",
-      "line": 12,
+      "line": 13,
       "file": "machines/machine-a.yaml"
     },
     "/devices/bpod-a/type": {
       "level": "machine",
       "origin": "machines/machine-a.yaml",
       "key": "/machines/machine-a/devices/bpod-a/type",
-      "line": 12,
+      "line": 13,
       "file": "machines/machine-a.yaml"
     },
     "/devices/speaker-a/device": {
       "level": "machine",
       "origin": "machines/machine-a.yaml",
       "key": "/machines/machine-a/devices/speaker-a/device",
-      "line": 14,
+      "line": 15,
       "file": "machines/machine-a.yaml"
     },
     "/devices/speaker-a/id": {
       "level": "machine",
       "origin": "machines/machine-a.yaml",
       "key": "/machines/machine-a/devices/speaker-a/id",
-      "line": 14,
+      "line": 15,
       "file": "machines/machine-a.yaml"
     },
     "/devices/speaker-a/type": {
       "level": "machine",
       "origin": "machines/machine-a.yaml",
       "key": "/machines/machine-a/devices/speaker-a/type",
-      "line": 14,
+      "line": 15,
       "file": "machines/machine-a.yaml"
     },
     "/features": {
@@ -640,7 +641,7 @@
       "level": "machine",
       "origin": "machines/machine-a.yaml",
       "key": "/machines/machine-a/id",
-      "line": 6,
+      "line": 7,
       "file": "machines/machine-a.yaml"
     },
     "/machine/name": {
@@ -654,28 +655,28 @@
       "level": "machine",
       "origin": "machines/machine-a.yaml",
       "key": "/machines/machine-a/os",
-      "line": 7,
+      "line": 8,
       "file": "machines/machine-a.yaml"
     },
     "/machine/paths/config_dir": {
       "level": "machine",
       "origin": "machines/machine-a.yaml",
       "key": "/machines/machine-a/paths/config_dir",
-      "line": 8,
+      "line": 9,
       "file": "machines/machine-a.yaml"
     },
     "/machine/paths/data_dir": {
       "level": "machine",
       "origin": "machines/machine-a.yaml",
       "key": "/machines/machine-a/paths/data_dir",
-      "line": 8,
+      "line": 9,
       "file": "machines/machine-a.yaml"
     },
     "/machine/services/labwatch": {
       "level": "machine",
       "origin": "machines/machine-a.yaml",
       "key": "/machines/machine-a/services/labwatch",
-      "line": 10,
+      "line": 11,
       "file": "machines/machine-a.yaml"
     },
     "/mode": {
@@ -686,6 +687,13 @@
       "file": null
     },
     "/model": {
+      "level": null,
+      "origin": null,
+      "key": null,
+      "line": null,
+      "file": null
+    },
+    "/namespace": {
       "level": null,
       "origin": null,
       "key": null,

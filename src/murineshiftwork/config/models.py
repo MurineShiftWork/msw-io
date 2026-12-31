@@ -34,7 +34,6 @@ Entities and subjects carry an optional generated ``id`` (see
 
 from __future__ import annotations
 
-import contextlib
 import re
 from collections.abc import Iterator, Mapping
 from datetime import UTC, date, datetime, timedelta
@@ -338,10 +337,31 @@ class Box(_Strict):
         return out
 
 
+def _namespace_ref(value: str) -> str:
+    from murineshiftwork.config.resolve import check_reference
+    from murineshiftwork.namespace.in_use import is_file_reference
+
+    if is_file_reference(value):
+        check_reference(value, parents=True)
+    elif not re.fullmatch(r"[a-z][a-z0-9_-]*(@[0-9][0-9.]*)?", value):
+        raise ValueError(
+            f"namespace {value!r}: a built-in name (msw, msw@4.4) or a spec file "
+            "(.yaml, .yml, .json)"
+        )
+    return value
+
+
+NamespaceRef = Annotated[str, AfterValidator(_namespace_ref)]
+"""The namespace a machine's or setup's runs use: a built-in name (``msw``,
+``msw@4.4``) or a spec file relative to the file that names it
+(:mod:`murineshiftwork.namespace.in_use`). The setup's wins over the machine's."""
+
+
 class Machine(_Strict):
     """One host and its entities. Device and box names share one namespace."""
 
     id: Annotated[str, _id_field("machine")] | None = None
+    namespace: NamespaceRef | None = None
     os: str | None = None
     paths: dict[str, str] = Field(default_factory=dict)
     services: dict[str, dict[str, Any]] = Field(default_factory=dict)
@@ -377,6 +397,7 @@ class Setup(_Strict):
 
     id: Annotated[str, _id_field("setup")] | None = None
     machine: str
+    namespace: NamespaceRef | None = None
     uses: dict[Role, str] = Field(default_factory=dict)
     settings: Settings = Field(default_factory=dict)
 
@@ -498,8 +519,8 @@ def state_revision(state: Mapping[str, Any]) -> str:
     return sha256_hex({"tasks": state.get("tasks") or {}})
 
 
-def check_identity(key: str, identity: Identity) -> None:
-    """Check a subject's identity fields against the namespace in use.
+def check_identity(key: str, identity: Identity, namespace: Any) -> None:
+    """Check a subject's identity fields against a namespace.
 
     A test subject (``_`` prefix) carries none of the namespace's fields: its folder
     name is its key. Any other subject carries every required field, and each field
@@ -508,11 +529,8 @@ def check_identity(key: str, identity: Identity) -> None:
     Raises:
         ValueError: naming the subject, the field and the namespace.
     """
-    from murineshiftwork.namespace.paths import subject_dir_rule
-
     if key.startswith("_"):
-        rule = subject_dir_rule()
-        given = [f for f in rule.fields if getattr(identity, f, None) is not None]
+        given = [f for f in namespace.fields if getattr(identity, f, None) is not None]
         if given:
             raise ValueError(
                 f"subject {key!r}: a test subject has no {', '.join(given)}; "
@@ -520,24 +538,42 @@ def check_identity(key: str, identity: Identity) -> None:
             )
         return
     try:
-        subject_dir_of(key, identity)
+        subject_dir_of(key, identity, namespace)
     except ValueError as exc:
         raise ValueError(f"subject {key!r}: identity.{exc}") from None
 
 
-def subject_dir_of(key: str, identity: Identity) -> str:
+def check_subject(key: str, subject: Subject, namespace: Any) -> str:
+    """Check a subject against the namespace a run uses and return its folder name:
+    the key (:func:`~murineshiftwork.config.ids.check_subject_key`) and the
+    identity fields (:func:`check_identity`).
+
+    Raises:
+        ValueError: one line naming the subject, the field and the namespace.
+    """
+    from murineshiftwork.config.ids import check_subject_key
+
+    check_subject_key(key, namespace)
+    check_identity(key, subject.identity, namespace)
+    return subject_dir_of(key, subject.identity, namespace)
+
+
+def subject_dir_of(key: str, identity: Identity, namespace: Any = None) -> str:
     """The subject's folder name: its key for a test subject, else built from the
-    key and the identity fields by the namespace in use
-    (:func:`murineshiftwork.namespace.paths.subject_dir`).
+    key and the identity fields by ``namespace``
+    (:meth:`~murineshiftwork.namespace.in_use.Namespace.subject_dir`; the built-in
+    namespace when not given).
 
     Raises:
         ValueError: a field is missing, not a string or does not match its pattern.
     """
     if key.startswith("_"):
         return key
-    from murineshiftwork.namespace.paths import subject_dir
+    if namespace is None:
+        from murineshiftwork.namespace.in_use import builtin_namespace
 
-    return subject_dir(key, identity.fields())
+        namespace = builtin_namespace()
+    return namespace.subject_dir(key, identity.fields())
 
 
 def _at(where: str, settings: Mapping[str, Any], level: str) -> list[str]:
@@ -563,17 +599,14 @@ class Subject(_Strict):
 
 
 def check_aliases(subjects: Mapping[str, Subject]) -> None:
-    """Refuse an alias that is another subject's key, folder name or alias: every
-    name ``msw run -s`` accepts names exactly one subject.
+    """Refuse an alias that is another subject's key or alias. A folder name is
+    the namespace's: a run's lookup refuses a name two subjects answer to
+    (:func:`~murineshiftwork.config.subjects.find_subject`).
 
     Raises:
         ValueError: naming the alias and both subjects.
     """
-    owner: dict[str, str] = {}
-    for key, subject in subjects.items():
-        owner[key] = key
-        with contextlib.suppress(ValueError):  # check_identity names it
-            owner.setdefault(subject_dir_of(key, subject.identity), key)
+    owner: dict[str, str] = {key: key for key in subjects}
     for key, subject in subjects.items():
         for alias in subject.identity.aliases:
             other = owner.get(alias)
@@ -609,9 +642,12 @@ def endpoint_keys(value: Any, path: str) -> Iterator[str]:
 class ConfigDocument(_Strict):
     """The merged config: every file is a fragment of one document of this shape.
 
-    Subject keys are subject ids (test subjects starting with ``_`` aside), every
-    name ``msw run -s`` accepts names one subject (:func:`check_aliases`), and ids
-    are unique across machines, devices, boxes, setups and subjects.
+    Subject keys are subject ids (test subjects starting with ``_`` aside), no
+    alias is another subject's key or alias (:func:`check_aliases`), and ids are
+    unique across machines, devices, boxes, setups and subjects. What a namespace
+    says of a subject (the key's pattern, its identity fields) is checked against
+    the namespace a run uses (:func:`check_subject`), not here: the config names
+    the namespace per machine and setup.
     """
 
     schema_version: Literal[3] = SCHEMA_VERSION
@@ -624,9 +660,8 @@ class ConfigDocument(_Strict):
     @field_validator("subjects")
     @classmethod
     def _subject_keys(cls, value: dict[str, Subject]) -> dict[str, Subject]:
-        for key, subject in value.items():
+        for key in value:
             check_subject_key(key)
-            check_identity(key, subject.identity)
         check_aliases(value)
         return value
 

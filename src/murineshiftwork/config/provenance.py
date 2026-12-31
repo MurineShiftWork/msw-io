@@ -217,10 +217,11 @@ ESSENTIAL_PARAMETERS: Final[tuple[str, ...]] = (
     "/settings/barcode",
     "/settings/cameras",
     "/settings/hooks",
+    "/namespace",
 )
 """Payload subtrees (JSON pointers) whose overrides a run reports: hardware and its
 ports, boxes with their valves, which entity fills each role, cameras, the sync
-barcode and hooks. The one list :func:`essential_overrides` and every summary use.
+barcode, hooks, and the namespace that names the run's folders. The one list :func:`essential_overrides` and every summary use.
 A valve's calibration inside ``/boxes`` is measured state, not an override
 (:func:`is_measured_leaf`)."""
 
