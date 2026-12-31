@@ -1,6 +1,6 @@
 {
   "model": "msw.resolved_run",
-  "schema_version": "1.4",
+  "schema_version": "1.5",
   "features": [],
   "config_schema_version": 3,
   "config_schema_minor": 0,
@@ -273,6 +273,13 @@
   "namespace": null,
   "secrets_required": [],
   "provenance": {
+    "/aliases_sha256": {
+      "level": null,
+      "origin": null,
+      "key": null,
+      "line": null,
+      "file": null
+    },
     "/boxes/box-c/id": {
       "level": "machine",
       "origin": "machines/machine-b.yaml",
@@ -742,6 +749,13 @@
       "line": 11,
       "file": "machines/machine-b.yaml"
     },
+    "/map_sha256": {
+      "level": null,
+      "origin": null,
+      "key": null,
+      "line": null,
+      "file": null
+    },
     "/mode": {
       "level": "run",
       "origin": "request",
@@ -1114,5 +1128,7 @@
   },
   "defaults_sha256": "f4c85011b134cee4f0196d67c77dc3e8e7fcf2ccf97320ff18900b46620cce21",
   "claims_sha256": "1b17829f0ce0f1751620640e620393c1963ff2283763a8379f76bb82885b140d",
+  "aliases_sha256": null,
+  "map_sha256": null,
   "payload_sha256": "ec2f775ee9546c468a9fa3536a03751d6ae0e2c083dfa7342c37922aba6f5373"
 }

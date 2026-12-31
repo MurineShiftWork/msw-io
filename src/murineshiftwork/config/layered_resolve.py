@@ -118,6 +118,7 @@ from murineshiftwork.config.run import (
     ResolvedRun,
     RunSource,
     TaskRef,
+    Translation,
 )
 from murineshiftwork.namespace.in_use import Namespace
 
@@ -486,6 +487,7 @@ def resolve_layered(
     load_reference: ReferenceLoader | None = None,
     claims: ClaimSet | None = None,
     namespaces: Mapping[str, Any] | None = None,
+    translation: Translation | None = None,
 ) -> Resolution:
     """Resolve one request against a master document by the run's level order.
 
@@ -513,6 +515,9 @@ def resolve_layered(
         claims: the claims to check with; the config's by default.
         namespaces: built-in namespace reference to spec content carried with
             the run (a bundle's); see :func:`run_namespace`.
+        translation: the alias table and map the task's settings are translated
+            with (:meth:`Translation.of`); recorded in the run, the alias table's
+            hash inside the payload hash.
 
     Returns:
         The run and its provenance; :attr:`~.provenance.Resolution.overrides` lists
@@ -831,6 +836,8 @@ def resolve_layered(
         defaults_sha256=defaults_hash,
         claims_sha256=run_claims_sha256(used),
         namespace=ns.resolved(),
+        aliases_sha256=translation.aliases_sha256 if translation else None,
+        map_sha256=translation.map_sha256 if translation else None,
         **session,
     ).with_hash()
 
