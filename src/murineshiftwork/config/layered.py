@@ -95,7 +95,9 @@ the file that names it, whichever file that is (:func:`reference_target`), so a
 file can be moved with what it references. A reference in a tree file must land
 inside the tree and is recorded relative to the root (normalised, so the same file
 named from two folders is recorded once); one in an ``-f`` file is read from
-beside that file, may lead anywhere and is recorded as the absolute path read.
+beside that file, must stay below that file's folder (``..`` may not leave it,
+symlinks followed) and is recorded as the absolute path read. No reference is read
+from a secrets directory (:func:`~.resolve.read_reference_file`).
 
 **Internal shape.** The merged document (``LayeredConfig.raw``) holds each overlay
 under its owner (``("subjects", "subj-1", "tasks", "task-a", "settings", ...)``), so
@@ -1255,8 +1257,9 @@ def reference_target(
     ``cli:-f[...]`` entry, a request's) is relative to the root.
 
     Raises:
-        UnresolvedReferenceError: the reference is malformed, or one from a tree
-            file leads outside the config root.
+        UnresolvedReferenceError: the reference is malformed, one from a tree
+            file leads outside the config root, or one from an ``-f`` file leads
+            outside that file's folder (symlinks followed).
     """
     rel = check_reference(reference, parents=True)
     label = naming_file(config, path)
@@ -1264,7 +1267,14 @@ def reference_target(
     on_disk = config.file_paths.get(label or "")
     run_own = label is not None and source_kind(label, source_id) == "cli"
     if run_own and on_disk is not None:
-        target = Path(os.path.normpath(on_disk.absolute().parent.joinpath(*rel.parts)))
+        folder_on_disk = on_disk.absolute().parent
+        target = Path(os.path.normpath(folder_on_disk.joinpath(*rel.parts)))
+        inside = target.resolve().is_relative_to(folder_on_disk.resolve())
+        if not target.is_relative_to(folder_on_disk) or not inside:
+            raise UnresolvedReferenceError(
+                f"file reference {reference!r} in {label} leads outside that "
+                "file's folder"
+            )
         return str(target), target
     if label is not None and not run_own:
         # a tree file's label is its path in the tree, on disk or in a bundle
