@@ -94,9 +94,12 @@ def _container_issues(
         for b in report.in_manifest_not_on_disk
     ]
     issues += report.status_issues
+    unregistered = set(report.on_disk_not_in_manifest)
     for info in report.acquisitions:
         if not info.on_disk:
             continue
+        if info.unchecked and notes is not None:
+            notes.append(f"{info.basename}: completeness not checked: {info.unchecked}")
         if info.kind == "behaviour":
             issues += [
                 f"{info.basename}: {msg}"
@@ -108,7 +111,13 @@ def _container_issues(
                 issues.append(msg)
             elif notes is not None:
                 notes.append(msg)
-        elif info.is_complete is False:
+        elif (
+            info.is_complete is False
+            and info.status != "running"
+            and info.basename not in unregistered
+        ):
+            # a running acquisition is still writing (its status is the issue,
+            # with --running-is-issue); an unregistered one is reported above
             issues.append(f"{info.basename}: incomplete {info.kind} acquisition")
     return issues
 
