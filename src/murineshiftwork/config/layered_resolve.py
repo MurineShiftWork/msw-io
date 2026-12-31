@@ -377,12 +377,6 @@ def run_namespace(
         ConfigError: neither names one, or the reference or spec cannot be used;
             one line.
     """
-    from murineshiftwork.namespace.in_use import (
-        NamespaceError,
-        is_file_reference,
-        load_namespace,
-    )
-
     setup_cfg = _pick(config.document.setups, setup, "setup")
     machine = setup_cfg.machine
     m_at: KeyPath = ("machines", machine, "namespace")
@@ -396,6 +390,45 @@ def run_namespace(
         )
     at, ref = (s_at, s_ref) if s_ref is not None else (m_at, m_ref)
     under = (m_at, m_ref) if s_ref is not None and m_ref is not None else None
+    return _load_at(config, at, ref, under, load_reference, builtins)
+
+
+def owner_namespace(
+    config: LayeredConfig,
+    section: str,
+    name: str,
+    *,
+    load_reference: ReferenceLoader | None = None,
+    builtins: Mapping[str, Any] | None = None,
+) -> NamespaceChoice | None:
+    """The namespace one machine or setup names itself (``machines.<name>`` or
+    ``setups.<name>``), or ``None``; for commands that run nothing and have no
+    setup (checks of the tree's subjects).
+
+    Raises:
+        ConfigError: the reference or spec cannot be used; one line.
+    """
+    at: KeyPath = (section, name, "namespace")
+    ref = get_path(config.raw, at)
+    if ref is None:
+        return None
+    return _load_at(config, at, ref, None, load_reference, builtins)
+
+
+def _load_at(
+    config: LayeredConfig,
+    at: KeyPath,
+    ref: str,
+    under: tuple[KeyPath, str] | None,
+    load_reference: ReferenceLoader | None,
+    builtins: Mapping[str, Any] | None,
+) -> NamespaceChoice:
+    from murineshiftwork.namespace.in_use import (
+        NamespaceError,
+        is_file_reference,
+        load_namespace,
+    )
+
     if load_reference is None:
         load_reference = _default_loader(config)
     file: str | None = None
@@ -951,6 +984,7 @@ __all__ = [
     "NamespaceChoice",
     "check_reserved_keys",
     "contributing_files",
+    "owner_namespace",
     "resolve_layered",
     "run_namespace",
     "select",

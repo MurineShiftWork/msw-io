@@ -212,3 +212,16 @@ def test_a_namespace_without_subject_rule_builds_the_key():
     assert minimal.subject_ids("mouse-1", {}) == {"subject": "mouse-1"}
     with pytest.raises(ValueError, match="not a folder name component"):
         minimal.check_subject_id("a/b")
+
+
+def test_an_owners_own_namespace_is_read_without_a_run(tmp_path):
+    from murineshiftwork.config.layered_resolve import owner_namespace
+
+    root = _tree(tmp_path, setup_ns="../namespaces/minimal.yaml")
+    _spec(root / "namespaces" / "minimal.yaml", MINIMAL)
+    config = load_layered(root)
+    assert owner_namespace(config, "machines", "rig-a").namespace.label == "msw@4.4"
+    assert (
+        owner_namespace(config, "setups", "setup-x").file == "namespaces/minimal.yaml"
+    )
+    assert owner_namespace(config, "setups", "nope") is None
