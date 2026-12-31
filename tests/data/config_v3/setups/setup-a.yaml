@@ -1,0 +1,9 @@
+---
+schema_version: 3
+setups:
+  setup-a:
+    id: stp-a0000001
+    machine: machine-a
+    uses: {bpod: bpod-a, box: box-a, sound: speaker-a}       # no cameras on this setup
+    settings:
+      calibration_policy: {stale_days: 180}

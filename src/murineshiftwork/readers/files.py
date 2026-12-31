@@ -27,7 +27,7 @@ def read_settings_py(file=None):
 
 
 def read_json(file=None):
-    with Path(file).open() as f:
+    with Path(file).open(encoding="utf-8") as f:
         data = f.read()
     return json.loads(data)
 

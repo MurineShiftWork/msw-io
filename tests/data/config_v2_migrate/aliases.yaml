@@ -1,0 +1,25 @@
+---
+alias_version: 1
+common:
+  barcode_bit_duration_ms: {status: renamed, to: settings.barcode.bit_duration_s, convert: ms_to_s}
+  required_devices: {status: moved, to: task.requires}
+tasks:
+  task_a:
+    keys:
+      barcode.bit_duration_ms: {status: renamed, to: settings.barcode.bit_duration_s, convert: ms_to_s}
+      trial.rewards_ul: {status: renamed, to: settings.tasks.task_a.trial.rewards, convert: amounts_ul}
+      reward_sound.frequency: {status: renamed, to: settings.sound.reward, convert: sound_kind}
+      reward_sound.amplitude: {status: renamed, to: settings.sound.reward.amplitude}
+      stop.duration_min.value: {status: renamed, to: settings.tasks.task_a.stop.duration.value_s, convert: min_to_s}
+    moved: [curriculum.enabled]
+  task_b:
+    keys:
+      HARDWARE_PORT_LEFT: {status: renamed, to: settings.tasks.task_b.ports.left}
+      probabilities: {status: renamed, to: settings.tasks.task_b.probabilities, convert: percent_to_fraction}
+      reward_amount_ul: {status: renamed, to: settings.tasks.task_b.reward, convert: amount_ul}
+      ttl_identifier_sequence: {status: dropped, reason: no code reads it}
+  _flush:
+    procedure: flush
+    keys:
+      VALVE_OPENING_TIME_MS: {status: renamed, to: procedures.flush.settings.open_s, convert: ms_to_s}
+      VALVE_NUMBERS: {status: derived-at-bind, from: [entities.box.valves]}

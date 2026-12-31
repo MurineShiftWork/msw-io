@@ -12,6 +12,7 @@ from pathlib import Path
 import pandas as pd
 import yaml
 
+from murineshiftwork.io.text import read_text
 from murineshiftwork.namespace.manifest_merge import read_session_manifest_data
 from murineshiftwork.readers.files import read_json, read_settings_py, read_trial_df
 from murineshiftwork.readers.namespace import (
@@ -108,12 +109,12 @@ def _read_metadata(session_dir: Path) -> dict | None:
     manifests = [read_session_manifest_data(session_dir)]
     p = session_dir / "acquisition_manifest.yaml"
     if p.exists():
-        manifests.append(yaml.safe_load(p.read_text()) or {})
+        manifests.append(yaml.safe_load(read_text(p)) or {})
     for m in manifests:
         if m and isinstance(m.get("metadata"), dict):
             meta.update(m["metadata"])
     for f in session_dir.glob("*.msw.session.yaml"):
-        payload = yaml.load(f.read_text(), Loader=_PermissiveLoader) or {}
+        payload = yaml.load(read_text(f), Loader=_PermissiveLoader) or {}
         if isinstance(payload.get("metadata"), dict):
             meta.update(payload["metadata"])
         break
@@ -127,7 +128,7 @@ def _read_session_yaml(session_dir: Path, fmt: dict) -> dict:
 
     for k, v in files.items():
         if k == "session.yaml" and ".msw." in v:
-            payload = yaml.load(Path(v).read_text(), Loader=_PermissiveLoader) or {}
+            payload = yaml.load(read_text(Path(v)), Loader=_PermissiveLoader) or {}
             if payload.get("msw_format_version", 1) >= 2:
                 if "process" in payload:
                     data["settings.process"] = payload["process"]
@@ -156,7 +157,7 @@ def _read_session_yaml(session_dir: Path, fmt: dict) -> dict:
     # (v4.2+). Pre-swap sessions held them in session_manifest.yaml; fall back.
     manifest_path = session_dir / "acquisition_manifest.yaml"
     if manifest_path.exists():
-        manifest = yaml.safe_load(manifest_path.read_text()) or {}
+        manifest = yaml.safe_load(read_text(manifest_path)) or {}
     else:
         manifest = read_session_manifest_data(session_dir)
     if manifest:

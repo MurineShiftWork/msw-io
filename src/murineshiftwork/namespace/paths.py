@@ -14,9 +14,12 @@ Two datetime precisions are supported for legacy compatibility:
 
 from __future__ import annotations
 
+import os
 import re
+from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 # ---------------------------------------------------------------------------
 # Namespace versions (datetime precision formats)
@@ -46,25 +49,40 @@ _VERSION_RE = re.compile(r"^v(\d+)$")
 # ---------------------------------------------------------------------------
 # NamespaceBuilder (lazy)
 
-_MSW_BUILDER = None
+SPEC_PATH = Path(__file__).parent / "namespace.msw.yaml"
+"""The built-in namespace spec this package ships."""
 
 
 def get_msw_builder():
-    """Return the module-level MSW NamespaceBuilder (lazy-loaded)."""
-    global _MSW_BUILDER
-    if _MSW_BUILDER is None:
-        from acquisition_namespace import NamespaceBuilder
+    """The builder of the built-in namespace. A run passes the namespace it uses
+    (:class:`~murineshiftwork.namespace.in_use.Namespace`) instead."""
+    from murineshiftwork.namespace.in_use import builtin_namespace
 
-        _MSW_BUILDER = NamespaceBuilder.from_yaml(
-            Path(__file__).parent / "namespace.msw.yaml"
-        )
-    return _MSW_BUILDER
+    return builtin_namespace().builder
 
 
 # ---------------------------------------------------------------------------
 # Validation
 
 _FORBIDDEN_PATH_CHARS = re.compile(r'[#@!$%^&*()+=\[\]{};:\'",<>?\\|`~ ]')
+
+
+def check_folder_name(value: str, what: str) -> str:
+    """Return ``value`` when it is one folder name: not empty, not ``.`` or ``..``,
+    and without ``/``, ``\\``, ``:`` or a control character, so joining it below a
+    folder can never leave that folder (POSIX or Windows).
+
+    Raises:
+        ValueError: naming ``what`` and the value.
+    """
+    if (
+        not isinstance(value, str)
+        or value in ("", ".", "..")
+        or any(c in value for c in "/\\:")
+        or any(ord(c) < 32 for c in value)
+    ):
+        raise ValueError(f"{what} {value!r} is not a single folder name")
+    return value
 
 
 def _validate_path_component(value: str, field: str) -> None:
@@ -158,6 +176,30 @@ def make_subject(subject_id: str, animal_id: str, *extra_fields: str) -> str:
     subject = "_".join([subject_id, animal_id, *extra_fields])
     parse_subject(subject)
     return subject
+
+
+def subject_dir_rule():
+    """The built-in namespace (:func:`~murineshiftwork.namespace.in_use.builtin_namespace`),
+    whose ``key``, ``fields`` and ``patterns`` are its subject folder rule. A run
+    passes the namespace it uses instead."""
+    from murineshiftwork.namespace.in_use import builtin_namespace
+
+    return builtin_namespace()
+
+
+def check_subject_id(key: str) -> str:
+    """:meth:`Namespace.check_subject_id` of the built-in namespace."""
+    return subject_dir_rule().check_subject_id(key)
+
+
+def subject_dir(key: str, fields: Mapping[str, Any]) -> str:
+    """:meth:`Namespace.subject_dir` of the built-in namespace."""
+    return subject_dir_rule().subject_dir(key, fields)
+
+
+def split_subject_dir(name: str) -> tuple[str, dict[str, str]]:
+    """:meth:`Namespace.split_subject_dir` of the built-in namespace."""
+    return subject_dir_rule().split_subject_dir(name)
 
 
 # ---------------------------------------------------------------------------
@@ -285,6 +327,7 @@ def generate_session_paths(
     linked_to: str | None = None,
     datetime_str: str | None = None,
     printout: bool = True,
+    namespace: Any = None,
 ) -> dict:
     """Generate a validated session path dictionary (v4 namespace).
 
@@ -318,13 +361,21 @@ def generate_session_paths(
             acquisition when creating a sibling (e.g. ``video_flir``) so both
             basenames share the same timestamp.
         printout: Print generated paths to stdout.
+        namespace: the :class:`~murineshiftwork.namespace.in_use.Namespace` the run
+            uses; the built-in one when not given.
 
     Returns:
         Dict with keys: ``subject``, ``datetime``, ``task``, ``acq_type``,
         ``acq_version``, ``basepath``, ``namespace_version`` (datetime
         precision), ``namespace_spec_version`` (spec semver, e.g. ``"4.2"``),
+        ``namespace`` (the namespace's name, version, source and sha256),
         ``host_session_name``, ``acquisition_name``, ``session_basename``,
         ``session_folder``, ``session_folder_relative``, ``session_file_path``.
+
+    Raises:
+        ValueError: an unknown ``version``, a forbidden character, a subject,
+            session or acquisition name that is not one folder name, or a session
+            folder that does not lie below ``basepath``.
     """
     if version not in _NAMESPACE_FORMATS:
         raise ValueError(
@@ -345,7 +396,11 @@ def generate_session_paths(
         else datetime.now().strftime(_NAMESPACE_FORMATS[version])
     )
 
-    builder = get_msw_builder()
+    if namespace is None:
+        from murineshiftwork.namespace.in_use import builtin_namespace
+
+        namespace = builtin_namespace()
+    builder = namespace.builder
 
     # --- Session container (session level) ---
     if linked_to:
@@ -370,7 +425,13 @@ def generate_session_paths(
         _acq_values["version"] = str(acq_version)
     session_basename = builder.build_path("acquisition", _acq_values)
 
+    check_folder_name(subject, "subject folder")
+    check_folder_name(session_container, "session folder")
+    check_folder_name(session_basename, "acquisition folder")
     session_folder = basepath / subject / session_container / session_basename
+    base = os.path.normpath(basepath.absolute())
+    if os.path.commonpath([base, os.path.normpath(session_folder.absolute())]) != base:
+        raise ValueError(f"session folder {session_folder} is not below {basepath}")
 
     session_paths = {
         "subject": subject,
@@ -381,6 +442,7 @@ def generate_session_paths(
         "basepath": basepath,
         "namespace_version": version,
         "namespace_spec_version": builder.spec.version,
+        "namespace": namespace.record(),
         "host_session_name": session_container,
         "acquisition_name": session_basename,
         "session_basename": session_basename,

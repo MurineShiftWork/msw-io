@@ -13,6 +13,7 @@ from pathlib import Path
 
 import yaml
 
+from murineshiftwork.io.text import read_text
 from murineshiftwork.namespace.manifest_merge import read_session_manifest_data
 from murineshiftwork.readers.camera import detect_camera_backend
 from murineshiftwork.readers.models import MswSession
@@ -144,7 +145,7 @@ def load_acquisition(acquisition_dir) -> list[MswSession]:
     if manifest is None:
         manifest_path = acquisition_dir / "acquisition_manifest.yaml"
         if manifest_path.exists():
-            manifest = yaml.safe_load(manifest_path.read_text()) or {}
+            manifest = yaml.safe_load(read_text(manifest_path)) or {}
     if manifest:
         entries = manifest.get("acquisitions") or manifest.get("sessions") or []
         for s in entries:

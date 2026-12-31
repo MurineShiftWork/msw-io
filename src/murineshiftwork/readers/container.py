@@ -25,6 +25,7 @@ from pathlib import Path
 
 import yaml
 
+from murineshiftwork.io.text import read_text
 from murineshiftwork.namespace.manifest import (
     ACQUISITION_STATUSES,
     ACQUISITION_STATUSES_ENDED_OK,
@@ -61,10 +62,14 @@ class AcquisitionInfo:
         is_complete: Per-acquisition completeness; ``None`` until computed by
             :func:`validate_session_container` (or if it cannot be determined,
             e.g. a camera backend package is not installed).
+        awaiting_offload: A camera acquisition whose files are all still on the
+            cameras (an RCE folder holding no camera's files yet).
         remote: The manifest entry has ``location: remote`` (recorded on another
             host, e.g. an Open Ephys recording); it has no local directory.
         observed_only: Only observer entries list it: the manifest of the host
             that owns it is not in the container. Its status is ``unknown``.
+        unchecked: Why completeness could not be checked when the reader's
+            backend package is not installed (its install hint), else ``None``.
     """
 
     basename: str
@@ -75,8 +80,10 @@ class AcquisitionInfo:
     in_manifest: bool
     status: str | None = None
     is_complete: bool | None = None
+    awaiting_offload: bool = False
     remote: bool = False
     observed_only: bool = False
+    unchecked: str | None = None
 
 
 @dataclass
@@ -147,7 +154,7 @@ def _manifest_index(container: Path) -> dict[str, dict]:
         p = container / "acquisition_manifest.yaml"
         if not p.exists():
             return {}
-        data = yaml.safe_load(p.read_text()) or {}
+        data = yaml.safe_load(read_text(p)) or {}
         entries = data.get("acquisitions") or data.get("sessions") or []
     out: dict[str, dict] = {}
     for e in entries:
@@ -213,12 +220,16 @@ def _completeness(container: Path, info: AcquisitionInfo) -> bool | None:
     path = container / info.basename
     try:
         if info.kind == "camera":
-            return load_camera_acquisition(path).is_complete
+            acq = load_camera_acquisition(path)
+            info.awaiting_offload = acq.awaiting_offload
+            return acq.is_complete
         if info.kind == "behaviour":
             from murineshiftwork.readers.batch import load_session
 
             return load_session(path).is_complete
-    except Exception as e:  # noqa: BLE001 - missing backend / unreadable -> unknown
+    except ImportError as e:
+        info.unchecked = str(e)
+    except Exception as e:  # noqa: BLE001 - unreadable -> unknown
         log.debug("completeness undetermined for %s: %s", info.basename, e)
     return None
 

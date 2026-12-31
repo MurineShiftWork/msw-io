@@ -1,0 +1,7 @@
+---
+default:
+  probabilities: [[10, 90], [90, 10]]
+  reward_amount_ul: 2.0
+  required_devices: [bpod, box]
+  ttl_identifier_sequence: [1, 2]
+mode: {}
