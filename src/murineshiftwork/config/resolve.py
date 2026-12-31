@@ -748,12 +748,17 @@ class _Rules:
     subject: str | None
     procedure: str | None
     task_version_given: bool
+    namespace_at: KeyPath | None = None
+    namespace_under: tuple[KeyPath, Any] | None = None
+    namespace_file: str | None = None
 
     def leaf(self, path: KeyPath) -> LeafProvenance:
         head, rest = path[0], path[1:]
         subject = ("subjects", str(self.subject))
         if head == "settings":
             return self._settings(rest)
+        if head == "namespace":
+            return self._namespace(rest)
         if head in _REQUEST_FIELDS:
             return _from_request(path)
         if head in ("devices", "boxes"):
@@ -793,6 +798,35 @@ class _Rules:
             return self._config("procedure", key)
         if head == "requires" and self.task is not None:
             return self._config("task", ("tasks", self.task, "requires", *rest))
+        return _from_resolver()
+
+    def _namespace(self, rest: KeyPath) -> LeafProvenance:
+        """The reference comes from the level that set it (the setup's replaces the
+        machine's, which is then listed as replaced); the content from the spec
+        file, if it is one; the rest the resolver made."""
+        at = self.namespace_at
+        if rest == ("ref",) and at is not None:
+            level: Level = "setup" if at[0] == "setups" else "machine"
+            label = self.trace.config(level, at)
+            overrode = list(label.beaten)
+            if self.namespace_under is not None:
+                under, value = self.namespace_under
+                older = self.trace.config("machine", under)
+                overrode.append(older.origin.model_copy(update={"value": value}))
+                overrode += older.beaten
+            return LeafProvenance(origin=label.origin, overrode=tuple(overrode))
+        if rest[:1] == ("content",) and self.namespace_file is not None:
+            file = self.namespace_file
+            if self.source_id and not Path(file).is_absolute():
+                file = f"{self.source_id}:{file}"
+            origin = ValueOrigin(
+                kind="config",
+                level="setup" if at and at[0] == "setups" else "machine",
+                origin=file,
+                file=file,
+                key=to_pointer(rest[1:]),
+            )
+            return LeafProvenance(origin=origin)
         return _from_resolver()
 
     def _settings(self, rest: KeyPath) -> LeafProvenance:

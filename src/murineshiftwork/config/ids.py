@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import re
 import uuid
-from typing import Final, Literal
+from typing import Any, Final, Literal
 
 EntityKind = Literal["machine", "setup", "box", "device", "subject"]
 
@@ -55,13 +55,14 @@ def check_entity_id(value: str, kind: EntityKind) -> str:
     return value
 
 
-def check_subject_key(key: str) -> str:
-    """Return ``key`` when it is a subject id of the namespace in use, or a test
-    subject (``_name``).
+def check_subject_key(key: str, namespace: Any = None) -> str:
+    """Return ``key`` when it is a subject id, or a test subject (``_name``).
 
     The key of ``subjects.<key>`` is the subject's id and the only place it is
     written; the folder name is built from it and the identity fields the namespace
-    declares (:func:`murineshiftwork.namespace.paths.subject_dir`).
+    declares (:meth:`~murineshiftwork.namespace.in_use.Namespace.subject_dir`).
+    Without ``namespace`` (loading a config, which names no run) the key must only
+    be a safe path component; a run checks it against the namespace it uses.
 
     Raises:
         ValueError: naming the key and the namespace, with the fields to write
@@ -69,25 +70,25 @@ def check_subject_key(key: str) -> str:
     """
     if key.startswith("_"):
         return key
-    from murineshiftwork.namespace.paths import (
-        check_subject_id,
-        split_subject_dir,
-        subject_dir_rule,
-    )
+    if namespace is None:
+        from murineshiftwork.namespace.paths import _validate_path_component
 
+        if "/" in key or key in (".", ".."):
+            raise ValueError(f"subject key {key!r} is not a folder name")
+        _validate_path_component(key, "subject key")
+        return key
     try:
-        return check_subject_id(key)
+        return namespace.check_subject_id(key)
     except ValueError as exc:
         reason = str(exc)
     try:
-        sid, fields = split_subject_dir(key)
+        sid, fields = namespace.split_subject_dir(key)
     except ValueError:
         raise ValueError(f"subject key {key!r} is not a subject id: {reason}") from None
     if sid == key:
         raise ValueError(f"subject key {key!r} is not a subject id: {reason}")
     written = ", ".join(f"{k}: {v!r}" for k, v in fields.items())
     raise ValueError(
-        f"subject key {key!r} is a folder name of namespace "
-        f"{subject_dir_rule().version}; the key is the subject id: "
-        f"{sid}: {{identity: {{{written}}}}}"
+        f"subject key {key!r} is a folder name of namespace {namespace.label}; the "
+        f"key is the subject id: {sid}: {{identity: {{{written}}}}}"
     )

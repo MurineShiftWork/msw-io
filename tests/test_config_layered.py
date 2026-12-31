@@ -55,6 +55,7 @@ TREE: dict[str, dict[str, Any]] = {
     "machines/rig-a.yaml": {
         "machines": {
             "rig-a": {
+                "namespace": "msw",
                 "devices": {"bpod-1": {"type": "bpod", "port": "COM1"}},
                 "boxes": {"box-1": {"ports": {1: {}}}},
                 "settings": {"calibration_policy": {"stale_days": 30}},
@@ -829,6 +830,8 @@ def test_a_converted_tree_resolves_as_today_but_setup_over_task(tmp_path: Path) 
         today = resolve(load_config(old), req, package_defaults=DEFAULTS)
         layered = resolve_layered(load_layered(new), req, package_defaults=DEFAULTS)
         a, b = payload_leaves(today.run), payload_leaves(layered.run)
+        # the namespace is named by the layered config only
+        assert a.pop("/namespace") is None and b["/namespace/ref"] == "msw"
         differ = sorted(k for k in a if a[k] != b[k])
         # today the task level sits above the setup; in the run order it is below
         assert differ == ["/payload_sha256", "/settings/barcode/bits"]

@@ -46,6 +46,7 @@ its file (an overlay's ``tasks.t.settings.x``, not its place under the owner).
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any
 
 from msw_plugin_api.sections import ClaimSet
@@ -82,7 +83,7 @@ from murineshiftwork.config.merge import (
     to_jsonable,
     to_pointer,
 )
-from murineshiftwork.config.models import BOX_ROLE
+from murineshiftwork.config.models import BOX_ROLE, check_subject
 from murineshiftwork.config.provenance import (
     LeafProvenance,
     Provenance,
@@ -113,10 +114,12 @@ from murineshiftwork.config.run import (
     Level,
     ProcedureRef,
     ResolvedMachine,
+    ResolvedNamespace,
     ResolvedRun,
     RunSource,
     TaskRef,
 )
+from murineshiftwork.namespace.in_use import Namespace
 
 
 class _WrittenTrace(_Trace):
@@ -315,6 +318,122 @@ def _reference_locator(
     return locate
 
 
+@dataclass(frozen=True)
+class NamespaceChoice:
+    """The namespace a run uses and where the config named it.
+
+    Attributes:
+        namespace: the checked spec.
+        ref: the reference as written.
+        at: the key path that named it (``setups.<s>.namespace`` or
+            ``machines.<m>.namespace``).
+        under: the machine's key path and reference when the setup's replaced it.
+        file: the spec file as recorded, for a file reference.
+    """
+
+    namespace: Namespace
+    ref: str
+    at: KeyPath
+    under: tuple[KeyPath, str] | None = None
+    file: str | None = None
+
+    def resolved(self) -> ResolvedNamespace:
+        """The payload's record of it, content included."""
+        return ResolvedNamespace(
+            ref=self.ref,
+            **self.namespace.record(),
+            content=dict(self.namespace.content),
+        )
+
+    def describe(self) -> str:
+        """One line: name, version, reference, where it was named, sha256."""
+        where = ".".join(self.at)
+        return (
+            f"{self.namespace.label} ({self.ref!r} from {where}, "
+            f"{self.namespace.source}, sha256 {self.namespace.sha256[:12]})"
+        )
+
+
+def run_namespace(
+    config: LayeredConfig,
+    setup: str,
+    *,
+    load_reference: ReferenceLoader | None = None,
+    builtins: Mapping[str, Any] | None = None,
+) -> NamespaceChoice:
+    """The namespace a run of ``setup`` uses: ``setups.<setup>.namespace``, else its
+    machine's ``machines.<m>.namespace``; a later ``-f`` file or request fragment
+    replaces either. Never a default: a run must name one.
+
+    Args:
+        config: the loaded document.
+        setup: the run's setup.
+        load_reference: reads a spec file named in a tree file (relative to the
+            root); the tree's, the bundle's or the reference root's by default.
+        builtins: built-in reference to spec content carried with the run (a
+            bundle's), used instead of this package's spec.
+
+    Raises:
+        ConfigError: neither names one, or the reference or spec cannot be used;
+            one line.
+    """
+    from murineshiftwork.namespace.in_use import (
+        NamespaceError,
+        is_file_reference,
+        load_namespace,
+    )
+
+    setup_cfg = _pick(config.document.setups, setup, "setup")
+    machine = setup_cfg.machine
+    m_at: KeyPath = ("machines", machine, "namespace")
+    s_at: KeyPath = ("setups", setup, "namespace")
+    m_ref = get_path(config.raw, m_at)
+    s_ref = get_path(config.raw, s_at)
+    if s_ref is None and m_ref is None:
+        raise ConfigError(
+            f"setup {setup!r} and machine {machine!r} name no namespace; set "
+            f"setups.{setup}.namespace or machines.{machine}.namespace (built-in: msw)"
+        )
+    at, ref = (s_at, s_ref) if s_ref is not None else (m_at, m_ref)
+    under = (m_at, m_ref) if s_ref is not None and m_ref is not None else None
+    if load_reference is None:
+        load_reference = _default_loader(config)
+    file: str | None = None
+    read = None
+    if is_file_reference(ref):
+        recorded, target = reference_target(config, at, ref)
+        file = recorded
+        named_in = naming_file(config, at) or "the config"
+
+        def read(_: str) -> Any:
+            try:
+                if target is not None:
+                    return read_reference_file(target, ref)
+                if load_reference is None:
+                    raise UnresolvedReferenceError(
+                        f"no reference loader to read {recorded!r}"
+                    )
+                return load_reference(recorded)
+            except UnresolvedReferenceError as exc:
+                raise NamespaceError(f"{exc}; named in {named_in}") from None
+
+    try:
+        namespace = load_namespace(ref, read=read, recorded=file, builtins=builtins)
+    except NamespaceError as exc:
+        raise ConfigError(f"{'.'.join(at)}: {exc}") from None
+    return NamespaceChoice(namespace, ref, at, under, file)
+
+
+def _default_loader(config: LayeredConfig) -> ReferenceLoader | None:
+    if config.references is not None:
+        return bundle_reference_loader(config.references)
+    if config.root is not None:
+        return file_reference_loader(config.root)
+    if config.reference_root is not None:
+        return file_reference_loader(config.reference_root)
+    return None
+
+
 def resolve_layered(
     config: LayeredConfig,
     request: RunRequest,
@@ -333,6 +452,7 @@ def resolve_layered(
     resolved_by: str = "local",
     load_reference: ReferenceLoader | None = None,
     claims: ClaimSet | None = None,
+    namespaces: Mapping[str, Any] | None = None,
 ) -> Resolution:
     """Resolve one request against a master document by the run's level order.
 
@@ -358,6 +478,8 @@ def resolve_layered(
             ``reference_root`` when not given. A reference is relative to the file
             that names it; one in an ``-f`` file is read from beside that file.
         claims: the claims to check with; the config's by default.
+        namespaces: built-in namespace reference to spec content carried with
+            the run (a bundle's); see :func:`run_namespace`.
 
     Returns:
         The run and its provenance; :attr:`~.provenance.Resolution.overrides` lists
@@ -376,12 +498,7 @@ def resolve_layered(
     doc, raw = config.document, config.raw
     source = source or config.source
     if load_reference is None:
-        if config.references is not None:
-            load_reference = bundle_reference_loader(config.references)
-        elif config.root is not None:
-            load_reference = file_reference_loader(config.root)
-        elif config.reference_root is not None:
-            load_reference = file_reference_loader(config.reference_root)
+        load_reference = _default_loader(config)
     claims = claims or config.claims
     claims = claim_set(claims) if claims is None else claims
 
@@ -395,6 +512,9 @@ def resolve_layered(
         )
     machine_cfg = _pick(
         doc.machines, machine_name, f"machine (of setup {setup_name!r})"
+    )
+    ns = run_namespace(
+        config, setup_name, load_reference=load_reference, builtins=namespaces
     )
     m_path: KeyPath = ("machines", machine_name)
     s_path: KeyPath = ("setups", setup_name)
@@ -426,6 +546,10 @@ def resolve_layered(
         assert request.task is not None and request.subject is not None
         task = request.task
         subject_cfg = _pick(doc.subjects, request.subject, "subject")
+        try:
+            check_subject(request.subject, subject_cfg, ns.namespace)
+        except ValueError as exc:
+            raise ConfigError(str(exc)) from None
         request.check_state_basis(subject_cfg.state.revision())
         owners += [("subject", ("subjects", request.subject)), ("run", (RUN,))]
         if known_tasks and task not in known["tasks"]:
@@ -673,6 +797,7 @@ def resolve_layered(
         packages=packages,
         defaults_sha256=defaults_hash,
         claims_sha256=run_claims_sha256(used),
+        namespace=ns.resolved(),
         **session,
     ).with_hash()
 
@@ -688,6 +813,9 @@ def resolve_layered(
         subject=request.subject,
         procedure=procedure,
         task_version_given=task_version is not None,
+        namespace_at=ns.at,
+        namespace_under=ns.under,
+        namespace_file=ns.file,
     )
     entries = {
         to_pointer(path): rules.leaf(path)
@@ -820,8 +948,10 @@ def contributing_files(resolution: Resolution, config: LayeredConfig) -> set[str
 
 
 __all__ = [
+    "NamespaceChoice",
     "check_reserved_keys",
     "contributing_files",
     "resolve_layered",
+    "run_namespace",
     "select",
 ]

@@ -36,34 +36,64 @@ A typical subject directory looks like:
 The *session directory* (innermost) is what `load_session` accepts.
 The *acquisition container* is what `load_acquisition` accepts.
 
+### The namespace a run uses
+
+A config names the namespace of its runs on the machine or the setup:
+`machines.<m>.namespace` or `setups.<s>.namespace`, the setup's winning. A run
+whose setup and machine name none is refused: no run falls back to a default, so
+which spec named a run's folders is always written somewhere. The value is one
+string, a built-in name (`msw`, or `msw@4.4` to pin the version this package
+ships) or a spec file relative to the file that names it, read like a device's file
+reference. It is a string rather than inline content so that a later `-f` file or
+request fragment replaces it whole, as one value: the override report names the
+replacement, and no spec is assembled key by key from two files.
+
+The resolver reads and checks the spec before it resolves the run, checks the
+run's subject against it, and carries it in the payload (`namespace`: reference,
+source, name, version, sha256 and the content), so the executing host builds
+folders with exactly that spec. The namespace is outside the payload hash: it
+decides where a run's files go and which subject names are valid, not what the
+run does. A bundle carries a spec file like any referenced file.
+
+`Namespace` (`murineshiftwork.namespace`) is one checked spec. Code on a run's path
+takes it explicitly: subject checks (`config.check_subject`), the folder name
+(`Namespace.subject_dir`, `config.subject_dir_of`), the lookup of `-s`
+(`config.find_subject`), `Namespace.split_subject_dir` and
+`generate_session_paths(namespace=...)`. Callers without a run (readers, legacy
+helpers) use `builtin_namespace()`.
+
 ### Subject folder names
 
-The namespace spec in use (`namespace.msw.yaml`, shipped with this package) decides
-how a subject's folder is named. Its `subject_dir` block names the template field
-the config's subject key fills (`key`), and the template's other fields are the
-subject's identity fields: each is checked with the validator of the same name, and
-those in `optional_fields` may be absent (dropped with the `_` before them). Spec
-4.4 declares `{subject_id}_{animal_id}_{tag_id}` with `tag_id` optional. A spec
-without the block declares no fields: the folder name is the key. `levels.subject`
-keeps its permissive pattern, so folder names written before, including ones the
-rule cannot build, still read.
+A namespace's `subject_dir` block decides how a subject's folder is named. It names
+the template field the config's subject key fills (`id_field`; not `key`, which the
+config's secret check refuses in a referenced file), and the template's other
+fields are the subject's identity fields: each is checked with the validator of
+the same name, and those in `optional_fields` may be absent (dropped with the `_`
+before them). The built-in spec 4.4 declares `{subject_id}_{animal_id}_{tag_id}`
+with `tag_id` optional. A spec without the block declares no fields: the folder
+name is the key. `levels.subject` keeps its permissive pattern, so folder names
+written before, including ones the rule cannot build, still read.
 
 In a schema 3 config a subject is defined once, as `subjects.<subject_id>`; a
 `subject_id` field is refused. The fields the namespace declares are written under
 `identity:` as strings, so a tag keeps its leading zeros. They sit there rather
 than beside `settings` because `identity` already holds what names the animal: no
-later file, `-f` file or `-ts` may change it, and runs copy it to `run.json`
-verbatim. The folder name is computed when needed (`subject_dir()`,
-`config.subject_dir_of()`) and never stored, so the config cannot drift from it.
-`split_subject_dir()` splits an existing folder name with the same rule and checks
-that it builds back. A test subject (key starting with `_`) carries none of the
-fields; its folder name is its key.
+later file, `-f` file or `-ts` may change an identity field other than the
+descriptive ones (`registered`, `project`, `experiment`, `comment`, `aliases`),
+and runs copy it to `run.json` verbatim. Which fields a namespace declares is known
+per run, so loading a config checks only that keys are folder name components;
+the namespace's patterns and required fields are checked against the run's
+namespace. The folder name is computed when needed and never stored, so the
+config cannot drift from it. `split_subject_dir()` splits an existing folder name
+with the same rule and checks that it builds back. A test subject (key starting
+with `_`) carries none of the fields; its folder name is its key.
 
 `find_subject()` (`murineshiftwork.config`) selects a subject by its key, its
-folder name or one of `identity.aliases`. Each name selects exactly one subject:
-keys are unique, a folder name starts with its key, and an alias that names
-another subject is refused when the config loads. Identity fields need not be
-unique: one animal may be studied under two subject ids.
+folder name or one of `identity.aliases`. Keys are unique and an alias that is
+another subject's key or alias is refused when the config loads; a name that is
+one subject's folder name and another's key or alias is refused when it is looked
+up. Identity fields need not be unique: one animal may be studied under two
+subject ids.
 
 ## Artifact formats
 

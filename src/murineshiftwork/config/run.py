@@ -45,7 +45,9 @@ config schema version,
 ``state_revision``, an inlined device file's
 ``file`` (its content and ``content_sha256`` are covered), the
 setup and machine names, and the machine's ``os``, ``paths`` and ``services``, which
-are host facts the executing host may override at bind. Two sessions with the same
+are host facts the executing host may override at bind; and the ``namespace``,
+which decides where the run's files go and which subject names are valid (checked
+before the run resolves), not what the run does. Two sessions with the same
 hash ran the same config, whatever the file layout, host or time of resolution.
 """
 
@@ -95,7 +97,7 @@ LEVELS: tuple[Level, ...] = get_args(Level)
 RESOLVED_RUN_MODEL: Final = "msw.resolved_run"
 """The registry name of the payload model."""
 
-PAYLOAD_VERSION: Final = "1.3"
+PAYLOAD_VERSION: Final = "1.4"
 """The payload's ``schema_version`` this package writes (``major.minor``)."""
 
 KNOWN_FEATURES: Final[frozenset[str]] = frozenset()
@@ -234,6 +236,29 @@ class ResolvedMachine(_Wire):
     services: FrozenMap = Field(default_factory=FrozenDict)
 
 
+class ResolvedNamespace(_Wire):
+    """The namespace the run uses, as the config named it and as it was read.
+
+    Attributes:
+        ref: the reference that won (setup's over machine's, a later file's over
+            an earlier one's): a built-in name or a spec file as written.
+        source: ``builtin:<name>``, or the spec file as recorded (relative to the
+            tree root, or an absolute path for one named in an ``-f`` file).
+        name: the spec's name.
+        version: the spec's version.
+        sha256: sha256 of the canonical JSON of ``content``.
+        content: the spec, so the executing host builds the folders with exactly
+            the spec the run was resolved with.
+    """
+
+    ref: str
+    source: str
+    name: str
+    version: str
+    sha256: str
+    content: FrozenMap = Field(default_factory=FrozenDict)
+
+
 @register
 class ResolvedRun(_Wire):
     """One resolved run, ready to be sent to the host that executes it.
@@ -272,6 +297,8 @@ class ResolvedRun(_Wire):
             branch as resolved; a later state update compares it to detect that
             the state changed in between.
         identity: the subject's identity.
+        namespace: the namespace that names the run's folders and checked its
+            subject (:class:`ResolvedNamespace`); outside the hash. Payload 1.4.
         secrets_required: names of the secrets the executing host must supply;
             each appears in the payload as ``{"secret": name}``.
         provenance: JSON pointer of every other payload leaf to its
@@ -312,6 +339,7 @@ class ResolvedRun(_Wire):
     state: FrozenMap = Field(default_factory=FrozenDict)
     state_revision: str | None = None
     identity: FrozenMap = Field(default_factory=FrozenDict)
+    namespace: ResolvedNamespace | None = None
     secrets_required: tuple[str, ...] = ()
     provenance: Annotated[dict[str, Source], AfterValidator(FrozenDict)] = Field(
         default_factory=FrozenDict

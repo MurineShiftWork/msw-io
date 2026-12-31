@@ -32,6 +32,7 @@ TREE: dict[str, dict[str, Any]] = {
     "machines/rig-a.yaml": {
         "machines": {
             "rig-a": {
+                "namespace": "msw",
                 "devices": {"bpod-1": {"type": "bpod", "port": "COM1"}},
                 "boxes": {"box-1": {"ports": {1: {}}}},
             }

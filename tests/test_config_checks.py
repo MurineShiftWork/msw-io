@@ -28,6 +28,7 @@ from murineshiftwork.config import (
     RunSource,
     UnknownNameError,
     UnresolvedReferenceError,
+    check_subject,
     find_subject,
     load_config,
     merge_fragments,
@@ -35,7 +36,9 @@ from murineshiftwork.config import (
     resolve,
     subject_dir_of,
 )
+from murineshiftwork.config.layered import is_identity
 from murineshiftwork.config.resolve import check_reference, file_reference_loader
+from murineshiftwork.namespace import Namespace, builtin_namespace
 
 
 @pytest.fixture
@@ -386,21 +389,33 @@ def test_new_entity_ids_validate(kind):
     assert new_entity_id(kind) != entity_id
 
 
+MSW = builtin_namespace()
+
+
+def _checked(key, identity=None):
+    loaded = merge_fragments(_subject(key, identity or {}))
+    return check_subject(key, loaded.document.subjects[key], MSW)
+
+
 @pytest.mark.parametrize("key", ["abc-1", "1abc", "abc", "abc001-m0001", "abc001_0001"])
-def test_a_key_that_is_no_subject_id_is_refused(key):
-    fragment = {"schema_version": 3, "subjects": {key: {}}}
-    with pytest.raises(ConfigValidationError, match="is not a subject id"):
-        merge_fragments([("f", fragment)])
+def test_a_key_that_is_no_subject_id_of_the_namespace_is_refused(key):
+    with pytest.raises(ValueError, match="is not a subject id"):
+        _checked(key)
 
 
 def test_a_folder_name_as_key_is_refused_with_the_fields_to_write():
-    fragment = {"schema_version": 3, "subjects": {"abc001_m0001_001": {}}}
-    with pytest.raises(ConfigValidationError) as err:
-        merge_fragments([("f", fragment)])
-    assert "is a folder name of namespace 4.4; the key is the subject id: " in str(
+    with pytest.raises(ValueError) as err:
+        _checked("abc001_m0001_001")
+    assert "is a folder name of namespace msw@4.4; the key is the subject id: " in str(
         err.value
     )
     assert "abc001: {identity: {animal_id: 'm0001', tag_id: '001'}}" in str(err.value)
+
+
+@pytest.mark.parametrize("key", ["a b", "a__b", "a/b"])
+def test_a_key_that_is_no_path_component_is_refused_on_load(key):
+    with pytest.raises(ConfigValidationError, match="subject key"):
+        merge_fragments(_subject(key, {}))
 
 
 @pytest.mark.parametrize("key", ["abc001", "abc003", "_test_subject"])
@@ -458,18 +473,23 @@ def test_namespace_fields_load_and_build_the_folder_name():
 @pytest.mark.parametrize(
     ("identity", "match"),
     [
-        ({}, r"identity\.animal_id is required by namespace 4\.4"),
+        ({}, r"identity\.animal_id is required by namespace msw@4\.4"),
         ({"animal_id": "2000345"}, "animal_id '2000345' does not match"),
         ({"animal_id": "m2000345", "tag_id": "07_8"}, "tag_id '07_8' does not match"),
         ({"animal_id": "m2000345", "tag_id": 78}, "tag_id 78 is not a string"),
-        (
-            {"animal_id": "m2000345", "subject_id": "abc012"},
-            "subject_id: the subject's key is its subject id; remove the field",
-        ),
     ],
 )
 def test_identity_fields_are_checked_against_the_namespace(identity, match):
-    with pytest.raises(ConfigValidationError, match=match):
+    with pytest.raises(ValueError, match=match):
+        _checked("abc012", identity)
+
+
+def test_a_subject_id_field_in_identity_is_refused_on_load():
+    identity = {"animal_id": "m2000345", "subject_id": "abc012"}
+    with pytest.raises(
+        ConfigValidationError,
+        match="subject_id: the subject's key is its subject id; remove the field",
+    ):
         merge_fragments(_subject("abc012", identity))
 
 
@@ -483,17 +503,16 @@ def test_a_subject_id_field_in_the_entry_is_refused():
 
 
 def test_test_subjects_need_no_ids_and_carry_none():
-    loaded = merge_fragments(_subject("_bench", {}))
-    assert loaded.document.subjects["_bench"].identity.fields() == {}
-    with pytest.raises(ConfigValidationError, match="a test subject has no animal_id"):
-        merge_fragments(_subject("_bench", {"animal_id": "m1"}))
+    assert _checked("_bench") == "_bench"
+    with pytest.raises(ValueError, match="a test subject has no animal_id"):
+        _checked("_bench", {"animal_id": "m1"})
 
 
 def _subjects(**entries):
     return [("f", {"schema_version": 3, "subjects": entries})]
 
 
-@pytest.mark.parametrize("alias", ["abc002", "abc002_m0002", "x-1"])
+@pytest.mark.parametrize("alias", ["abc002", "x-1"])
 def test_an_alias_naming_another_subject_is_refused(alias):
     entries = {
         "abc001": {"identity": {"animal_id": "m0001", "aliases": [alias]}},
@@ -501,6 +520,21 @@ def test_an_alias_naming_another_subject_is_refused(alias):
     }
     with pytest.raises(ConfigValidationError, match=f"alias '{alias}' already names"):
         merge_fragments(_subjects(**entries))
+
+
+def test_an_alias_that_is_another_subjects_folder_name_is_refused_on_lookup():
+    entries = {
+        "abc001": {"identity": {"animal_id": "m0001", "aliases": ["abc002_m0002"]}},
+        "abc002": {"identity": {"animal_id": "m0002"}},
+    }
+    subjects = merge_fragments(_subjects(**entries)).document.subjects
+    with pytest.raises(
+        UnknownNameError,
+        match=r"subject name 'abc002_m0002' names subjects \['abc001', 'abc002'\] "
+        r"under namespace msw@4\.4",
+    ):
+        find_subject(subjects, "abc002_m0002", MSW)
+    assert find_subject(subjects, "abc002", MSW).folder == "abc002_m0002"
 
 
 def test_animal_and_tag_ids_need_not_be_unique():
@@ -578,37 +612,40 @@ def test_service_endpoint_in_an_extra_file_is_refused(tmp_path):
         load_config(TREE, [extra])
 
 
-@pytest.fixture
-def minimal_namespace(tmp_path, monkeypatch):
-    """A namespace with no subject fields: the folder name is the key."""
-    from murineshiftwork.namespace import paths
-
-    spec = tmp_path / "namespace.minimal.yaml"
-    spec.write_text(
-        "version: '1.0'\n"
-        "hierarchy: [subject, session]\n"
-        "levels:\n"
-        "  subject: {template: '{subject}', regex: '(?P<subject>[\\\\w\\\\-]+)'}\n"
-        "  session: {template: '{subject}__{datetime}', regex: '(?P<subject>.+)__(?P<datetime>.+)'}\n",
-        encoding="utf-8",
-    )
-    monkeypatch.setattr(paths, "SPEC_PATH", spec)
-    monkeypatch.setattr(paths, "_MSW_BUILDER", None)
-    monkeypatch.setattr(paths, "_SUBJECT_RULE", None)
-    yield
-    paths._MSW_BUILDER = None
-    paths._SUBJECT_RULE = None
+MINIMAL_SPEC = {
+    "name": "minimal",
+    "version": "1.0",
+    "hierarchy": ["subject", "session", "acquisition"],
+    "levels": {
+        "subject": {"template": "{subject}", "regex": "(?P<subject>[\\w\\-]+)"},
+        "session": {
+            "template": "{subject}__{datetime}",
+            "regex": "(?P<subject>.+)__(?P<datetime>.+)",
+        },
+        "acquisition": {
+            "template": "{subject}__{datetime}__{acq_type}",
+            "regex": "(?P<subject>.+)__(?P<datetime>.+)__(?P<acq_type>.+)",
+        },
+    },
+}
 
 
-def test_a_namespace_without_subject_fields_needs_only_the_key(minimal_namespace):
-    from murineshiftwork.config.layered import identity_fields
-
+def test_a_namespace_without_subject_fields_needs_only_the_key():
+    minimal = Namespace.from_content(MINIMAL_SPEC, source="test")
     subjects = merge_fragments(
         _subjects(**{"mouse-1": {"identity": {"project": "p"}}})
     ).document.subjects
-    assert subject_dir_of("mouse-1", subjects["mouse-1"].identity) == "mouse-1"
-    match = find_subject(subjects, "mouse-1")
+    assert check_subject("mouse-1", subjects["mouse-1"], minimal) == "mouse-1"
+    match = find_subject(subjects, "mouse-1", minimal)
     assert (match.key, match.folder, match.kind) == ("mouse-1", "mouse-1", "key")
-    assert identity_fields() == {"ear_tag", "rfid"}
-    with pytest.raises(ConfigValidationError, match="forbidden characters"):
-        merge_fragments(_subjects(**{"a b": {}}))
+    assert (minimal.key, dict(minimal.fields)) == ("", {})
+    # the built-in namespace refuses the same key
+    with pytest.raises(ValueError, match="is not a subject id"):
+        check_subject("mouse-1", subjects["mouse-1"], MSW)
+
+
+def test_every_identity_field_but_the_descriptive_ones_is_an_identity_key():
+    assert is_identity(("subjects", "s", "identity", "animal_id"))
+    assert is_identity(("subjects", "s", "identity", "any_lab_field"))
+    assert not is_identity(("subjects", "s", "identity", "project"))
+    assert not is_identity(("subjects", "s", "identity", "aliases", "0"))

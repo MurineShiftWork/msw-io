@@ -3,6 +3,7 @@ schema_version: 3
 # Linux PC with two head-fixed setups.
 machines:
   machine-b:
+    namespace: msw
     id: mch-b0000001
     os: linux
     paths: {config_dir: /data/configs, data_dir: /data/sessions}

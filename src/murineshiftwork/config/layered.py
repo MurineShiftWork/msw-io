@@ -71,9 +71,10 @@ run replaces what the tree holds.
 **What no later file may override.**
 
 - Identity keys, the names and ids a run selects by (:func:`is_identity`): an
-  entity's ``id``, a setup's ``machine``, a subject's ``identity`` fields that
-  name the animal: ``ear_tag``, ``rfid`` and the fields the namespace in use builds
-  the folder name from (the subject id is the subject's key).
+  entity's ``id``, a setup's ``machine``, a subject's ``identity`` fields other
+  than the descriptive ones (:data:`DESCRIPTIVE_IDENTITY_FIELDS`): ``ear_tag``,
+  ``rfid`` and the fields a namespace builds the folder name from (the subject id
+  is the subject's key).
 - Valve calibrations (:func:`is_calibration`): only a state source may replace
   them.
 - Service endpoints, tokens and secret references under a machine's ``services``:
@@ -212,17 +213,13 @@ _NOT_IN_OWNER: Final = frozenset(
     {"tasks", "procedures", "modes", "mode", "presets", "preset"}
 )
 
-IDENTITY_FIELDS: Final = frozenset({"ear_tag", "rfid"})
-"""Fields of a subject's ``identity`` that name the animal, besides the fields the
-namespace in use builds the folder name from (:func:`identity_fields`)."""
-
-
-def identity_fields() -> frozenset[str]:
-    """Every identity field no later file may change: :data:`IDENTITY_FIELDS` and
-    the fields of the namespace's ``subject_dir`` rule."""
-    from murineshiftwork.namespace.paths import subject_dir_rule
-
-    return IDENTITY_FIELDS | frozenset(subject_dir_rule().fields)
+DESCRIPTIVE_IDENTITY_FIELDS: Final = frozenset(
+    {"registered", "project", "experiment", "comment", "aliases"}
+)
+"""Fields of a subject's ``identity`` that describe it rather than name the animal.
+Every other identity field (``ear_tag``, ``rfid``, the fields a namespace builds the
+folder name from, any field a lab adds) is an identity key: which fields a namespace
+declares is known only per run, so none of them may be changed by a later file."""
 
 
 BundleEntryKind = Literal["fragment", "state", "reference"]
@@ -260,7 +257,7 @@ def is_identity(path: KeyPath) -> bool:
         len(path) >= 4
         and path[0] == "subjects"
         and path[2] == "identity"
-        and path[3] in identity_fields()
+        and path[3] not in DESCRIPTIVE_IDENTITY_FIELDS
     )
 
 
@@ -1285,10 +1282,19 @@ def reference_target(
 
 
 def referenced_files(config: LayeredConfig) -> list[str]:
-    """The files the document's devices reference (camera configs): paths relative
-    to the reference root, which a bundle carries beside the fragments. A reference
-    is relative to the file that names it (:func:`reference_target`)."""
+    """The files the document's devices reference (camera configs) and the
+    namespace spec files its machines and setups name: paths relative to the
+    reference root, which a bundle carries beside the fragments. A reference is
+    relative to the file that names it (:func:`reference_target`)."""
+    from murineshiftwork.namespace.in_use import is_file_reference
+
     out: set[str] = set()
+    for section in ("machines", "setups"):
+        for name, owner in (config.raw.get(section) or {}).items():
+            ref = owner.get("namespace") if isinstance(owner, Mapping) else None
+            if isinstance(ref, str) and is_file_reference(ref):
+                path = (section, name, "namespace")
+                out.add(reference_target(config, path, ref)[0])
     for machine_name, machine in (config.raw.get("machines") or {}).items():
         if not isinstance(machine, Mapping):
             continue
@@ -1305,7 +1311,7 @@ def referenced_files(config: LayeredConfig) -> list[str]:
 
 __all__ = [
     "CORE_KEYS",
-    "IDENTITY_FIELDS",
+    "DESCRIPTIVE_IDENTITY_FIELDS",
     "LAYERED_SECTIONS",
     "OVERLAY_SECTIONS",
     "OWNER_SECTIONS",
