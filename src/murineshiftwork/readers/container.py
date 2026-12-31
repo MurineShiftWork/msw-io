@@ -68,6 +68,8 @@ class AcquisitionInfo:
             host, e.g. an Open Ephys recording); it has no local directory.
         observed_only: Only observer entries list it: the manifest of the host
             that owns it is not in the container. Its status is ``unknown``.
+        unchecked: Why completeness could not be checked when the reader's
+            backend package is not installed (its install hint), else ``None``.
     """
 
     basename: str
@@ -81,6 +83,7 @@ class AcquisitionInfo:
     awaiting_offload: bool = False
     remote: bool = False
     observed_only: bool = False
+    unchecked: str | None = None
 
 
 @dataclass
@@ -224,7 +227,9 @@ def _completeness(container: Path, info: AcquisitionInfo) -> bool | None:
             from murineshiftwork.readers.batch import load_session
 
             return load_session(path).is_complete
-    except Exception as e:  # noqa: BLE001 - missing backend / unreadable -> unknown
+    except ImportError as e:
+        info.unchecked = str(e)
+    except Exception as e:  # noqa: BLE001 - unreadable -> unknown
         log.debug("completeness undetermined for %s: %s", info.basename, e)
     return None
 
