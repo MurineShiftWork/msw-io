@@ -91,11 +91,47 @@ def test_secret_like_keys_with_a_string_are_refused_in_any_device(
         load_layered(tree, [f])
 
 
+@pytest.mark.parametrize("key", ["token", "api_key", "device", "password"])
 def test_a_secret_reference_in_a_device_is_not_a_written_secret(
+    tree: Path, tmp_path: Path, key: str
+) -> None:
+    ref = {"secret": "cam_token"}
+    f = write(tmp_path / "f", "ok.yaml", cameras({"config": "c.yaml", key: ref}))
+    found = load_layered(tree, [f]).document.machines["rig-a"].devices["cams-1"]
+    assert found.groups[0].settings[key] == ref
+
+
+def test_a_device_schema_still_decides_whether_a_field_takes_a_reference(
     tree: Path, tmp_path: Path
 ) -> None:
-    f = write(tmp_path / "f", "ok.yaml", cameras({"config": "c.yaml"}))
-    assert load_layered(tree, [f]).document.machines["rig-a"].devices["cams-1"]
+    device = {"type": "sound", "device": {"secret": "card_name"}}
+    body = {"machines": {"rig-a": {"devices": {"sound-1": device}}}}
+    f = write(tmp_path / "f", "dev.yaml", body)
+    with pytest.raises(ConfigError) as exc:
+        load_layered(tree, [f])
+    assert "a secret written" not in str(exc.value)
+    assert "sound-1" in str(exc.value)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        {"secret": "bpod_token", "other": "x1"},  # not the reference shape
+        {"nested": {"token": "x1"}},  # a written secret below a mapping
+    ],
+)
+def test_a_written_secret_beside_or_below_a_mapping_is_refused(
+    tree: Path, tmp_path: Path, value: dict[str, Any]
+) -> None:
+    f = write(tmp_path / "f", "dev.yaml", cameras({"config": "c.yaml", "x": value}))
+    with pytest.raises(ConfigError, match="a secret written"):
+        load_layered(tree, [f])
+
+
+def test_a_secret_reference_in_a_referenced_file_is_still_refused() -> None:
+    load = bundle_reference_loader({"cams.yaml": "token: {secret: cam_token}\n"})
+    with pytest.raises(ConfigError, match="token.secret: a secret written"):
+        load("cams.yaml")
 
 
 @pytest.mark.parametrize("key", ["api_url", "url", "host", "port", "stream_port"])
