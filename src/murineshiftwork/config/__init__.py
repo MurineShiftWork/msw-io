@@ -106,6 +106,7 @@ from murineshiftwork.config.run import (
     ResolvedRun,
     RunSource,
     TaskRef,
+    Translation,
 )
 from murineshiftwork.config.schema import SCHEMA_MINOR, schema_minor, schema_text
 from murineshiftwork.config.settings import (
@@ -162,6 +163,7 @@ __all__ = [
     "RequirementError",
     "ResolvedMachine",
     "ResolvedNamespace",
+    "Translation",
     "ResolvedRun",
     "RunKind",
     "RunRequest",

@@ -55,6 +55,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping
+from dataclasses import dataclass
 from typing import Annotated, Any, Final, Literal, get_args
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
@@ -97,7 +98,7 @@ LEVELS: tuple[Level, ...] = get_args(Level)
 RESOLVED_RUN_MODEL: Final = "msw.resolved_run"
 """The registry name of the payload model."""
 
-PAYLOAD_VERSION: Final = "1.4"
+PAYLOAD_VERSION: Final = "1.5"
 """The payload's ``schema_version`` this package writes (``major.minor``)."""
 
 KNOWN_FEATURES: Final[frozenset[str]] = frozenset()
@@ -116,8 +117,11 @@ HASH_SCOPE: Final = (
     "packages",
     "defaults_sha256",
     "claims_sha256",
+    "aliases_sha256",
 )
-"""Top-level payload fields covered by ``payload_sha256``."""
+"""Top-level payload fields covered by ``payload_sha256``. ``aliases_sha256`` is
+left out when the payload does not carry it or carries ``null`` (a run resolved
+without an alias table), so such a payload hashes as it did before payload 1.5."""
 
 FrozenMap = Annotated[dict[str, Any], AfterValidator(freeze)]
 
@@ -135,6 +139,8 @@ def hash_view(payload: Mapping[str, Any]) -> dict[str, Any]:
     where the files sit.
     """
     view = {key: payload[key] for key in HASH_SCOPE if key in payload}
+    if view.get("aliases_sha256", "") is None:
+        del view["aliases_sha256"]
     if "devices" in view:
         view["devices"] = _without_reference_paths(view["devices"])
     return view
@@ -261,6 +267,39 @@ class ResolvedNamespace(_Wire):
     content: FrozenMap = Field(default_factory=FrozenDict)
 
 
+@dataclass(frozen=True)
+class Translation:
+    """The alias table and map that turn a resolved run into the settings a task
+    package reads, as a run records them (:func:`resolve_layered`'s ``translation``).
+
+    The alias table decides which value reaches which task key, so its hash is in
+    the payload hash. The map is migration data; what of it reaches a run (a
+    relocated package default) is already in ``defaults_sha256``, so its hash is
+    recorded but not hashed, and a run from ``-f`` files without a map hashes like
+    the tree's.
+
+    Attributes:
+        aliases_sha256: sha256 of the canonical JSON of the alias table as parsed
+            (comments and layout do not count).
+        map_sha256: the same for the map; ``None`` without one.
+    """
+
+    aliases_sha256: str
+    map_sha256: str | None = None
+
+    @classmethod
+    def of(
+        cls, aliases: Mapping[str, Any], map_data: Mapping[str, Any] | None = None
+    ) -> Translation:
+        """The record of an alias table and a map (parsed YAML)."""
+        from murineshiftwork.config.merge import to_jsonable
+
+        return cls(
+            aliases_sha256=sha256_hex(to_jsonable(aliases)),
+            map_sha256=sha256_hex(to_jsonable(map_data)) if map_data else None,
+        )
+
+
 @register
 class ResolvedRun(_Wire):
     """One resolved run, ready to be sent to the host that executes it.
@@ -311,6 +350,9 @@ class ResolvedRun(_Wire):
         claims_sha256: hash of the claims the run was validated with (core's and
             the plugins' it used); the executing host compares it with its own,
             like the defaults hash. Payload 1.2.
+        aliases_sha256: the alias table the task's settings are translated with
+            (:class:`Translation`); inside the hash. Payload 1.5.
+        map_sha256: the migration map read with it; outside the hash. Payload 1.5.
         payload_sha256: sha256 of the canonical JSON of :data:`HASH_SCOPE`.
     """
 
@@ -349,6 +391,8 @@ class ResolvedRun(_Wire):
     packages: FrozenMap = Field(default_factory=FrozenDict)
     defaults_sha256: str | None = None
     claims_sha256: str | None = None
+    aliases_sha256: str | None = None
+    map_sha256: str | None = None
     payload_sha256: str = ""
 
     @model_validator(mode="after")

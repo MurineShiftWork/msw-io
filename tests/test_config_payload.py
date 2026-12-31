@@ -34,10 +34,12 @@ from murineshiftwork.config import (
     RunRequest,
     RunSource,
     SchemaVersionError,
+    Translation,
     canonical_json,
     defaults_sha256,
     load_config,
     resolve,
+    sha256_hex,
 )
 from murineshiftwork.config.run import hash_view
 
@@ -102,7 +104,7 @@ def test_json_and_yaml_round_trip(config):
 def test_payload_records_version_and_features(run):
     data = json.loads(run.to_json())
     assert data["model"] == "msw.resolved_run"
-    assert data["schema_version"] == PAYLOAD_VERSION == "1.4"
+    assert data["schema_version"] == PAYLOAD_VERSION == "1.5"
     assert data["config_schema_version"] == 3
     assert data["features"] == []
 
@@ -151,7 +153,7 @@ def test_payload_of_another_model_is_refused(run):
 def test_resolved_run_is_registered(run):
     from murineshiftwork.components import REGISTRY, RegistryError
 
-    assert REGISTRY.lookup("msw.resolved_run", "1.4") is ResolvedRun
+    assert REGISTRY.lookup("msw.resolved_run", "1.5") is ResolvedRun
     loaded = REGISTRY.load(json.loads(run.to_json()))
     assert loaded == run
     assert issubclass(SchemaVersionError, RegistryError)
@@ -399,3 +401,70 @@ def test_secrets_appear_by_name_only(config, tmp_path):
     run = run_of(loaded, "setup-c", S2, PS)
     assert run.secrets_required == ("notify_token",)
     assert run.settings["hooks"]["notify"]["token"] == {"secret": "notify_token"}
+
+
+# --- translation: the alias table is in the hash, the map is recorded -----------
+
+ALIASES = {
+    "alias_version": 1,
+    "keys": {"bit_ms": "barcode.bit", "init_ms": "barcode.init"},
+}
+SWAPPED = {
+    "alias_version": 1,
+    "keys": {"bit_ms": "barcode.init", "init_ms": "barcode.bit"},
+}
+
+
+def _translated(run, aliases, map_data=None):
+    t = Translation.of(aliases, map_data)
+    return run.model_copy(
+        update={"aliases_sha256": t.aliases_sha256, "map_sha256": t.map_sha256}
+    ).with_hash()
+
+
+def test_a_swapped_alias_target_changes_the_hash(run):
+    assert _translated(run, ALIASES).payload_sha256 != (
+        _translated(run, SWAPPED).payload_sha256
+    )
+
+
+def test_the_map_is_recorded_outside_the_hash(run):
+    a = _translated(run, ALIASES, {"excluded": {"setups": []}})
+    b = _translated(run, ALIASES, {"excluded": {"setups": ["setup-a"]}})
+    c = _translated(run, ALIASES)
+    assert a.map_sha256 != b.map_sha256
+    assert c.map_sha256 is None
+    assert a.payload_sha256 == b.payload_sha256 == c.payload_sha256
+
+
+def test_the_alias_hash_is_of_the_content(run):
+    assert Translation.of({1: "a"}) == Translation.of({"1": "a"})
+    a = _translated(run, ALIASES, {"m": 1})
+    data = json.loads(a.to_json())
+    assert data["aliases_sha256"] == sha256_hex(ALIASES)
+    assert data["map_sha256"] == sha256_hex({"m": 1})
+    assert ResolvedRun.from_json(a.to_json()) == a
+
+
+def test_a_run_without_an_alias_table_hashes_as_before(run):
+    data = json.loads(run.to_json())
+    assert data["aliases_sha256"] is None
+    data.pop("aliases_sha256")
+    data.pop("map_sha256")
+    assert sha256_hex(hash_view(data)) == run.payload_sha256
+
+
+def test_resolve_layered_records_the_translation(tmp_path):
+    from test_config_layered import TREE as LAYERED
+    from test_config_layered import resolved, write
+
+    from murineshiftwork.config.layered import load_layered
+
+    config = load_layered(write(tmp_path / "tree", LAYERED))
+    plain = resolved(config).run
+    swapped = resolved(config, translation=Translation.of(SWAPPED)).run
+    kept = resolved(config, translation=Translation.of(ALIASES, {"m": 1})).run
+    assert kept.aliases_sha256 == sha256_hex(ALIASES)
+    assert kept.map_sha256 == sha256_hex({"m": 1})
+    assert len({plain.payload_sha256, swapped.payload_sha256, kept.payload_sha256}) == 3
+    kept.verify()
