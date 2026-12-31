@@ -66,7 +66,8 @@ class Namespace:
     Attributes:
         name: the spec's ``name``, else the built-in name or the file's stem.
         version: the spec's ``version``.
-        source: where it was read: ``builtin:<name>`` or the file as recorded.
+        source: where it was read: ``builtin:<name>``, ``bundle:<name>`` (a spec a
+            run carried that this package does not ship) or the file as recorded.
         sha256: sha256 of the spec's canonical JSON (RFC 8785).
         content: the spec as JSON data.
         key: the template field the subject key fills (``""`` without a rule).
@@ -174,6 +175,12 @@ class Namespace:
             raise refuse(
                 "subject_dir.optional_fields must be template fields other than the key"
             )
+        literal = "".join(f[0] for f in string.Formatter().parse(template))
+        if any(c in literal for c in "/\\:") or ".." in literal:
+            raise refuse(
+                "subject_dir.template: its text must build one folder name "
+                "(no '/', '\\', ':' or '..')"
+            )
         regex = block.get("regex")
         try:
             compiled = re.compile(regex) if regex else None
@@ -239,8 +246,10 @@ class Namespace:
         Raises:
             ValueError: the key or a field is not a string, does not match its
                 pattern, or a required field is missing; names the field and the
-                namespace.
+                namespace. The built name is not one folder name.
         """
+        from murineshiftwork.namespace.paths import check_folder_name
+
         self.check_subject_id(key)
         if self._subject_builder is None:
             return key
@@ -253,7 +262,8 @@ class Namespace:
                 continue
             self._check_field(name, value)
             values[name] = value
-        return self._subject_builder.build_path("subject_dir", values)
+        built = self._subject_builder.build_path("subject_dir", values)
+        return check_folder_name(built, f"subject folder of namespace {self.label}")
 
     def split_subject_dir(self, name: str) -> tuple[str, dict[str, str]]:
         """Split a folder name into the subject key and its identity fields; they
@@ -320,6 +330,43 @@ def builtin_namespace(ref: str = "msw") -> Namespace:
     return found
 
 
+def carried_namespace(ref: str, content: Any) -> Namespace:
+    """The namespace a built-in reference names when a run carries its spec (a
+    bundle's ``namespace`` part).
+
+    The bundle's own sha256 only proves the part is intact, not where it came from,
+    so the spec is checked against what this package ships:
+
+    - this package ships the same name and version: the content must hash the same,
+      and the shipped spec is used (source ``builtin:<name>``);
+    - it does not (another version, or a name it does not know): the carried spec
+      is used and recorded with source ``bundle:<name>``, never as a built-in.
+
+    Raises:
+        NamespaceError: the content differs from the shipped spec of the same
+            name and version, its version differs from the one the reference
+            pins, or it is malformed.
+    """
+    match = _BUILTIN_REF.fullmatch(ref)
+    name = match["name"] if match else ref
+    carried = Namespace.from_content(content, source=f"bundle:{name}", name=name)
+    if match and match["version"] is not None and match["version"] != carried.version:
+        raise NamespaceError(
+            f"namespace {ref!r}: the carried spec is version {carried.version}"
+        )
+    if name in BUILTIN:
+        shipped = _builtin(name)
+        if shipped.version == carried.version:
+            if shipped.sha256 != carried.sha256:
+                raise NamespaceError(
+                    f"namespace {ref!r}: the carried spec differs from the "
+                    f"{shipped.label} this msw ships (sha256 {carried.sha256[:12]}, "
+                    f"shipped {shipped.sha256[:12]})"
+                )
+            return shipped
+    return carried
+
+
 def load_namespace(
     ref: str,
     *,
@@ -334,7 +381,7 @@ def load_namespace(
         read: reads a spec file reference (parsed content); required for one.
         recorded: the file as a run records it (default: ``ref``).
         builtins: built-in reference to spec content carried with a run (a
-            bundle); used instead of this package's spec for that reference.
+            bundle); see :func:`carried_namespace`.
 
     Raises:
         NamespaceError: see :func:`builtin_namespace` and
@@ -342,11 +389,7 @@ def load_namespace(
     """
     if not is_file_reference(ref):
         if builtins and ref in builtins:
-            match = _BUILTIN_REF.fullmatch(ref)
-            name = match["name"] if match else ref
-            return Namespace.from_content(
-                builtins[ref], source=f"builtin:{name}", name=name
-            )
+            return carried_namespace(ref, builtins[ref])
         return builtin_namespace(ref)
     if read is None:
         raise NamespaceError(f"namespace {ref!r}: no reader for spec files here")
@@ -367,6 +410,7 @@ __all__ = [
     "Namespace",
     "NamespaceError",
     "builtin_namespace",
+    "carried_namespace",
     "is_file_reference",
     "load_namespace",
 ]
