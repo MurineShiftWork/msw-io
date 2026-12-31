@@ -141,7 +141,10 @@ def test_file_reference_through_a_symlink_out_of_its_folder_is_refused(
 ) -> None:
     plain(tmp_path / "shared" / "c.yaml", CAMS)
     rig = write(tmp_path / "run" / "rig.yaml", {**machine("link/c.yaml"), **SETUP})
-    (tmp_path / "run" / "link").symlink_to(tmp_path / "shared")
+    try:
+        (tmp_path / "run" / "link").symlink_to(tmp_path / "shared")
+    except OSError:
+        pytest.skip("symlinks not permitted here")
     with pytest.raises(UnresolvedReferenceError, match="outside that file's folder"):
         check_run(load_layered(None, [rig]))
 
@@ -150,6 +153,7 @@ def test_file_reference_into_the_secrets_dir_is_refused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("HOME", str(tmp_path / "run"))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "run"))
     monkeypatch.setenv("MSW_MACHINE_CONFIG", str(tmp_path / "absent.yaml"))
     plain(tmp_path / "run" / ".msw-secrets" / "cams.yaml", CAMS)
     rig = write(
